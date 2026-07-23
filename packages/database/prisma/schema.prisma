@@ -1,0 +1,319 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AuthProvider {
+  CLERK
+  NEXTAUTH
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum VideoSourceType {
+  UPLOAD
+  URL
+}
+
+enum VideoStatus {
+  UPLOADING
+  READY
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum ProcessingJobType {
+  FULL_PIPELINE
+  TRANSCRIPTION
+  VIRAL_ANALYSIS
+  CLIP_RENDER
+}
+
+enum ProcessingJobStatus {
+  QUEUED
+  ACTIVE
+  RETRYING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum ProcessingStage {
+  QUEUED
+  DOWNLOADING_SOURCE
+  PROBING_VIDEO
+  TRANSCRIBING
+  ANALYZING_TRANSCRIPT
+  PREPARING_CLIPS
+  RENDERING_CLIPS
+  UPLOADING_OUTPUTS
+  FINALIZING
+  COMPLETED
+}
+
+enum ClipStatus {
+  SUGGESTED
+  QUEUED
+  RENDERING
+  READY
+  FAILED
+  CANCELED
+}
+
+enum CropMode {
+  CENTER
+  SMART_SPEAKER
+}
+
+enum CaptionPosition {
+  TOP
+  CENTER
+  BOTTOM
+}
+
+enum SubscriptionProvider {
+  STRIPE
+}
+
+enum SubscriptionPlan {
+  FREE
+  CREATOR
+  PRO
+  BUSINESS
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+  PAUSED
+}
+
+model User {
+  id                 String        @id @default(uuid()) @db.Uuid
+  authProvider       AuthProvider  @default(CLERK) @map("auth_provider")
+  authProviderUserId String?       @map("auth_provider_user_id")
+  email              String        @unique @db.VarChar(320)
+  emailVerifiedAt    DateTime?     @map("email_verified_at") @db.Timestamptz(3)
+  name               String?       @db.VarChar(160)
+  avatarUrl          String?       @map("avatar_url") @db.Text
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt          DateTime?     @map("deleted_at") @db.Timestamptz(3)
+
+  projects     Project[]
+  subscription Subscription?
+  usagePeriods UsagePeriod[]
+
+  @@unique([authProvider, authProviderUserId])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model Project {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  name        String        @db.VarChar(160)
+  description String?       @db.Text
+  status      ProjectStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  archivedAt  DateTime?     @map("archived_at") @db.Timestamptz(3)
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videos Video[]
+  jobs   ProcessingJob[]
+  clips  Clip[]
+
+  @@index([userId, status, updatedAt])
+  @@map("projects")
+}
+
+model Video {
+  id                   String          @id @default(uuid()) @db.Uuid
+  projectId            String          @map("project_id") @db.Uuid
+  sourceType           VideoSourceType @map("source_type")
+  status               VideoStatus     @default(UPLOADING)
+  originalFilename     String?         @map("original_filename") @db.VarChar(512)
+  sourceUrl            String?         @map("source_url") @db.Text
+  sourceStorageKey     String?         @map("source_storage_key") @db.Text
+  sourceMimeType       String?         @map("source_mime_type") @db.VarChar(127)
+  sourceSizeBytes      BigInt?         @map("source_size_bytes")
+  sourceChecksumSha256 String?         @map("source_checksum_sha256") @db.Char(64)
+  durationMs           Int?            @map("duration_ms")
+  width                 Int?
+  height                Int?
+  frameRate             Float?         @map("frame_rate")
+  audioLanguage         String?         @map("audio_language") @db.VarChar(16)
+  transcriptText       String?         @map("transcript_text") @db.Text
+  transcriptJson       Json?           @map("transcript_json") @db.JsonB
+  transcriptStorageKey String?         @map("transcript_storage_key") @db.Text
+  wordCount             Int?            @map("word_count")
+  failureCode           String?         @map("failure_code") @db.VarChar(80)
+  failureMessage        String?         @map("failure_message") @db.Text
+  uploadedAt            DateTime?       @map("uploaded_at") @db.Timestamptz(3)
+  processedAt           DateTime?       @map("processed_at") @db.Timestamptz(3)
+  createdAt             DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  project Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  jobs    ProcessingJob[]
+  clips   Clip[]
+
+  @@index([projectId, createdAt])
+  @@index([projectId, status])
+  @@index([status, createdAt])
+  @@map("videos")
+}
+
+model ProcessingJob {
+  id             String              @id @default(uuid()) @db.Uuid
+  projectId      String              @map("project_id") @db.Uuid
+  videoId        String              @map("video_id") @db.Uuid
+  type           ProcessingJobType   @default(FULL_PIPELINE)
+  status         ProcessingJobStatus @default(QUEUED)
+  stage          ProcessingStage     @default(QUEUED)
+  progress       Int                 @default(0)
+  progressDetail String?             @map("progress_detail") @db.VarChar(255)
+  queueName      String              @default("video-processing") @map("queue_name") @db.VarChar(100)
+  queueJobId     String?             @map("queue_job_id") @db.VarChar(160)
+  priority       Int                 @default(0)
+  attempt        Int                 @default(0)
+  maxAttempts    Int                 @default(3) @map("max_attempts")
+  payload        Json?               @db.JsonB
+  result         Json?               @db.JsonB
+  errorCode      String?             @map("error_code") @db.VarChar(80)
+  errorMessage   String?             @map("error_message") @db.Text
+  errorStack     String?             @map("error_stack") @db.Text
+  enqueuedAt     DateTime            @default(now()) @map("enqueued_at") @db.Timestamptz(3)
+  startedAt      DateTime?           @map("started_at") @db.Timestamptz(3)
+  heartbeatAt    DateTime?           @map("heartbeat_at") @db.Timestamptz(3)
+  finishedAt     DateTime?           @map("finished_at") @db.Timestamptz(3)
+  canceledAt     DateTime?           @map("canceled_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  video   Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  clips   Clip[]
+
+  @@unique([queueName, queueJobId])
+  @@index([projectId, status, createdAt])
+  @@index([videoId, status, createdAt])
+  @@index([status, enqueuedAt])
+  @@map("processing_jobs")
+}
+
+model Clip {
+  id                    String          @id @default(uuid()) @db.Uuid
+  projectId             String          @map("project_id") @db.Uuid
+  videoId               String          @map("video_id") @db.Uuid
+  processingJobId       String?         @map("processing_job_id") @db.Uuid
+  ordinal               Int
+  revision              Int             @default(1)
+  title                 String?         @db.VarChar(200)
+  hook                  String?         @db.Text
+  startMs               Int             @map("start_ms")
+  endMs                 Int             @map("end_ms")
+  durationMs            Int             @map("duration_ms")
+  viralScore            Int             @map("viral_score")
+  justification         String          @db.Text
+  status                ClipStatus      @default(SUGGESTED)
+  cropMode              CropMode        @default(CENTER) @map("crop_mode")
+  cropTrack             Json?           @map("crop_track") @db.JsonB
+  outputStorageKey      String?         @map("output_storage_key") @db.Text
+  subtitleStorageKey    String?         @map("subtitle_storage_key") @db.Text
+  thumbnailStorageKey   String?         @map("thumbnail_storage_key") @db.Text
+  outputMimeType        String?         @map("output_mime_type") @db.VarChar(127)
+  outputSizeBytes       BigInt?         @map("output_size_bytes")
+  outputWidth           Int             @default(1080) @map("output_width")
+  outputHeight          Int             @default(1920) @map("output_height")
+  captionFontFamily     String          @default("Montserrat") @map("caption_font_family") @db.VarChar(100)
+  captionFontSize       Int             @default(64) @map("caption_font_size")
+  captionPrimaryColor   String          @default("#FFFFFF") @map("caption_primary_color") @db.Char(7)
+  captionHighlightColor String          @default("#FDE047") @map("caption_highlight_color") @db.Char(7)
+  captionOutlineColor   String          @default("#000000") @map("caption_outline_color") @db.Char(7)
+  captionPosition       CaptionPosition @default(BOTTOM) @map("caption_position")
+  renderSettings        Json?           @map("render_settings") @db.JsonB
+  failureCode           String?         @map("failure_code") @db.VarChar(80)
+  failureMessage        String?         @map("failure_message") @db.Text
+  renderedAt            DateTime?       @map("rendered_at") @db.Timestamptz(3)
+  createdAt             DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  video         Video          @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  processingJob ProcessingJob? @relation(fields: [processingJobId], references: [id], onDelete: SetNull)
+
+  @@unique([processingJobId, ordinal])
+  @@index([projectId, status, createdAt])
+  @@index([videoId, startMs])
+  @@index([videoId, status])
+  @@index([viralScore])
+  @@map("clips")
+}
+
+model Subscription {
+  id                     String               @id @default(uuid()) @db.Uuid
+  userId                 String               @unique @map("user_id") @db.Uuid
+  provider               SubscriptionProvider @default(STRIPE)
+  providerCustomerId     String               @unique @map("provider_customer_id") @db.VarChar(255)
+  providerSubscriptionId String?              @unique @map("provider_subscription_id") @db.VarChar(255)
+  providerPriceId        String?              @map("provider_price_id") @db.VarChar(255)
+  plan                   SubscriptionPlan     @default(FREE)
+  status                 SubscriptionStatus   @default(INCOMPLETE)
+  monthlyMinuteLimit     Int                  @default(0) @map("monthly_minute_limit")
+  cancelAtPeriodEnd      Boolean              @default(false) @map("cancel_at_period_end")
+  currentPeriodStart     DateTime?            @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd       DateTime?            @map("current_period_end") @db.Timestamptz(3)
+  trialEndsAt            DateTime?            @map("trial_ends_at") @db.Timestamptz(3)
+  cancelAt               DateTime?            @map("cancel_at") @db.Timestamptz(3)
+  canceledAt             DateTime?            @map("canceled_at") @db.Timestamptz(3)
+  endedAt                DateTime?            @map("ended_at") @db.Timestamptz(3)
+  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usagePeriods UsagePeriod[]
+
+  @@index([status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+model UsagePeriod {
+  id                    String        @id @default(uuid()) @db.Uuid
+  userId                String        @map("user_id") @db.Uuid
+  subscriptionId        String?       @map("subscription_id") @db.Uuid
+  periodStart           DateTime      @map("period_start") @db.Timestamptz(3)
+  periodEnd             DateTime      @map("period_end") @db.Timestamptz(3)
+  includedSeconds       Int           @default(0) @map("included_seconds")
+  usedSeconds           Int           @default(0) @map("used_seconds")
+  reservedSeconds       Int           @default(0) @map("reserved_seconds")
+  overageSeconds        Int           @default(0) @map("overage_seconds")
+  lastUsageRecordedAt   DateTime?     @map("last_usage_recorded_at") @db.Timestamptz(3)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, periodStart, periodEnd])
+  @@index([userId, periodEnd])
+  @@index([subscriptionId, periodStart])
+  @@map("usage_periods")
+}

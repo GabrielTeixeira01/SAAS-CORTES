@@ -1,0 +1,44 @@
+FROM node:22-bookworm-slim AS build
+
+WORKDIR /app
+COPY package.json package-lock.json* tsconfig.base.json ./
+COPY packages ./packages
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/worker/package.json ./apps/worker/package.json
+COPY apps/web/package.json ./apps/web/package.json
+
+RUN npm ci --include=dev
+COPY apps/worker ./apps/worker
+RUN npm run db:generate
+RUN npm run build -w @clipforge/database \
+    && npm run build -w @clipforge/shared \
+    && npm run build -w @clipforge/storage \
+    && npm run build -w @clipforge/queue \
+    && npm run build -w @clipforge/video \
+    && npm run build -w @clipforge/worker
+RUN npm prune --omit=dev
+
+FROM node:22-bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 fonts-montserrat fonts-roboto \
+    && python3 -m pip install --no-cache-dir --break-system-packages yt-dlp \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV NODE_ENV=production \
+    FFMPEG_PATH=ffmpeg \
+    FFPROBE_PATH=ffprobe \
+    YTDLP_PATH=yt-dlp \
+    WORKER_TEMP_DIR=/tmp/clipforge
+
+WORKDIR /app
+COPY --from=build --chown=node:node /app/package.json ./package.json
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/apps/worker/dist ./apps/worker/dist
+COPY --from=build --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
+COPY --from=build --chown=node:node /app/packages ./packages
+
+USER node
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "apps/worker/dist/index.js"]

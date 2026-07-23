@@ -1,0 +1,42 @@
+{
+  "name": "@clipforge/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "prisma"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "tsc -b tsconfig.json --clean",
+    "db:deploy": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js migrate deploy --schema prisma/schema.prisma",
+    "db:format": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js format --schema prisma/schema.prisma",
+    "db:generate": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js generate --schema prisma/schema.prisma",
+    "db:migrate": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js migrate dev --schema prisma/schema.prisma",
+    "db:push": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js db push --schema prisma/schema.prisma",
+    "db:studio": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js studio --schema prisma/schema.prisma",
+    "db:validate": "node --env-file-if-exists=../../.env ../../node_modules/prisma/build/index.js validate --schema prisma/schema.prisma",
+    "dev": "tsc -p tsconfig.json --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "prisma": "^6.19.0",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=22.9"
+  }
+}

@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { cssHexToAss, escapeAssText, formatAssTimestamp, generateKaraokeAss } from "./ass.js";
+
+describe("ASS helpers", () => {
+  it("converts CSS RGB to ASS BGR", () => {
+    expect(cssHexToAss("#12ABEF")).toBe("&H00EFAB12");
+    expect(() => cssHexToAss("red")).toThrow("Invalid RGB color");
+  });
+
+  it("formats centisecond timestamps with carry", () => {
+    expect(formatAssTimestamp(61.239)).toBe("0:01:01.24");
+    expect(formatAssTimestamp(-2)).toBe("0:00:00.00");
+  });
+
+  it("neutralizes ASS override injection", () => {
+    expect(escapeAssText("hello {\\pos(0,0)}\nworld")).toBe("hello ｛＼pos(0,0)｝ world");
+  });
+});
+
+describe("generateKaraokeAss", () => {
+  it("emits styled karaoke timing tags and wraps long captions", () => {
+    const ass = generateKaraokeAss(
+      [
+        { word: "Uma", start: 0, end: 0.2 },
+        { word: "ideia", start: 0.2, end: 0.65 },
+        { word: "surpreendente", start: 0.65, end: 1.3 },
+        { word: "agora", start: 1.3, end: 1.7 },
+      ],
+      {
+        fontFamily: "Inter",
+        primaryColor: "#FFFFFF",
+        highlightColor: "#FFD400",
+        position: "CENTER",
+        maxCharactersPerLine: 12,
+      },
+    );
+
+    expect(ass).toContain("PlayResX: 1080");
+    // ASS karaoke transitions each syllable from Secondary (base) to Primary (highlight).
+    expect(ass).toContain("Style: Karaoke,Inter,72,&H0000D4FF,&H00FFFFFF");
+    expect(ass).toContain(",5,60,60,270,1");
+    expect(ass).toContain("{\\k20}Uma {\\k45}ideia\\N{\\k65}surpreendente\\N{\\k40}agora");
+  });
+
+  it("starts a new cue after a long silence", () => {
+    const ass = generateKaraokeAss([
+      { word: "antes", start: 0, end: 0.4 },
+      { word: "depois", start: 2, end: 2.4 },
+    ]);
+    expect(ass.match(/^Dialogue:/gm)).toHaveLength(2);
+  });
+});

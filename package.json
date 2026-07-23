@@ -1,0 +1,40 @@
+{
+  "name": "clipforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SaaS para transformar vídeos longos em clipes verticais com IA.",
+  "packageManager": "npm@11.9.0",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "postinstall": "npm run db:generate",
+    "prepare:dev": "npm run db:generate && npm run build:packages",
+    "dev": "npm run prepare:dev && concurrently -k -n shared,database,storage,queue,video,web,api,worker -c blue,gray,yellow,red,white,cyan,green,magenta \"npm run build -w @clipforge/shared -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/database -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/storage -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/queue -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/video -- --watch --preserveWatchOutput\" \"npm run dev -w @clipforge/web\" \"npm run dev -w @clipforge/api\" \"npm run dev -w @clipforge/worker\"",
+    "build:packages": "npm run build -w @clipforge/shared && npm run build -w @clipforge/database && npm run build -w @clipforge/storage && npm run build -w @clipforge/queue && npm run build -w @clipforge/video",
+    "build": "npm run db:generate && npm run build:packages && npm run build -w @clipforge/api && npm run build -w @clipforge/worker && npm run build -w @clipforge/web",
+    "typecheck": "npm run db:generate && npm run build:packages && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "db:generate": "npm run db:generate -w @clipforge/database",
+    "db:migrate": "npm run db:migrate -w @clipforge/database",
+    "db:deploy": "npm run db:deploy -w @clipforge/database",
+    "db:push": "npm run db:push -w @clipforge/database",
+    "db:studio": "npm run db:studio -w @clipforge/database",
+    "db:validate": "npm run db:validate -w @clipforge/database"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "next": "16.2.11",
+    "typescript": "^5.8.3"
+  },
+  "overrides": {
+    "next@16.2.11": {
+      "sharp": "0.35.3"
+    }
+  }
+}
