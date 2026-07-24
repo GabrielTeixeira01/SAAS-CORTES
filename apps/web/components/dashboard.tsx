@@ -3,11 +3,11 @@
 import {
   ArrowRight,
   BarChart3,
+  Bot,
   Check,
   Clapperboard,
   Clock,
   CloudUpload,
-  CreditCard,
   Download,
   FileVideo2,
   Film,
@@ -30,10 +30,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient } from "@/lib/api";
-import { formatBytes, formatDuration, isJobComplete, isJobFailed } from "@/lib/format";
+import { formatBytes, isJobComplete, isJobFailed } from "@/lib/format";
 import type { Clip, ProcessingJob, Project, Video } from "@/lib/types";
 import { BillingPanel } from "./billing-panel";
 import { ClipCard } from "./clip-card";
@@ -50,6 +51,72 @@ const activeSessionKey = "clipforge.active-processing-session.v1";
 
 type ActiveSession = { projectId: string; videoId: string; jobId: string };
 
+type SelectedVideoPreviewData = {
+  kind: "image" | "video" | "placeholder";
+  source?: string;
+  title: string;
+  meta: string;
+};
+
+function getRemoteVideoPreview(value: string): SelectedVideoPreviewData | undefined {
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:") return undefined;
+
+    const hostname = url.hostname.replace(/^www\./, "").toLowerCase();
+    const pathParts = url.pathname.split("/").filter(Boolean);
+    let youtubeId: string | undefined;
+
+    if (hostname === "youtu.be") {
+      youtubeId = pathParts[0];
+    } else if (hostname === "youtube.com" || hostname.endsWith(".youtube.com")) {
+      youtubeId = url.searchParams.get("v") ?? undefined;
+      if (!youtubeId && ["shorts", "embed", "live"].includes(pathParts[0] ?? "")) {
+        youtubeId = pathParts[1];
+      }
+    }
+
+    if (youtubeId && /^[a-zA-Z0-9_-]{6,}$/.test(youtubeId)) {
+      return {
+        kind: "image",
+        source: `https://i.ytimg.com/vi/${encodeURIComponent(youtubeId)}/hqdefault.jpg`,
+        title: "Vídeo do YouTube",
+        meta: hostname,
+      };
+    }
+
+    if (hostname === "drive.google.com") {
+      const fileIndex = pathParts.indexOf("d");
+      const driveId = fileIndex >= 0 ? pathParts[fileIndex + 1] : url.searchParams.get("id") ?? undefined;
+      if (driveId) {
+        return {
+          kind: "image",
+          source: `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1200`,
+          title: "Vídeo do Google Drive",
+          meta: hostname,
+        };
+      }
+    }
+
+    if (/\.(mp4|webm|ogg|mov)$/i.test(url.pathname)) {
+      return {
+        kind: "video",
+        source: url.toString(),
+        title: decodeURIComponent(pathParts.at(-1) ?? "Vídeo selecionado"),
+        meta: hostname,
+      };
+    }
+
+    return {
+      kind: "placeholder",
+      title: "Vídeo selecionado",
+      meta: `${hostname} · a imagem será carregada durante a importação`,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function rememberSession(session: ActiveSession) {
   window.localStorage.setItem(activeSessionKey, JSON.stringify(session));
 }
@@ -65,17 +132,18 @@ export function Dashboard() {
     [auth.devUserId, auth.getToken],
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
   const restoredSessionRef = useRef(false);
 
   // Tab & Preset States
   const [activeTab, setActiveTab] = useState<MainTab>("create");
-  const [mode, setMode] = useState<InputMode>("file");
-  const [projectName, setProjectName] = useState("Novo episódio");
+  const [mode, setMode] = useState<InputMode>("url");
   const [sourceUrlInput, setSourceUrlInput] = useState("");
   const [file, setFile] = useState<File>();
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string>();
   const [dragging, setDragging] = useState(false);
 
-  // Preset Controls (Opus style)
+  // Preset controls for the ClipForge creation flow
   const [targetAspect, setTargetAspect] = useState("9:16");
   const [targetDuration, setTargetDuration] = useState("auto");
   const [audioLang, setAudioLang] = useState("pt");
@@ -103,10 +171,17 @@ export function Dashboard() {
     const term = searchQuery.toLowerCase();
     return savedProjects.filter((p) => p.name.toLowerCase().includes(term));
   }, [savedProjects, searchQuery]);
+  const remoteVideoPreview = useMemo(() => getRemoteVideoPreview(sourceUrlInput), [sourceUrlInput]);
 
   const jobId = job?.id;
   const jobStatus = job?.status;
   const closeBilling = useCallback(() => setBillingOpen(false), []);
+
+  useEffect(() => {
+    return () => {
+      if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
+    };
+  }, [filePreviewUrl]);
 
   const refreshClips = useCallback(async () => {
     if (!project) return;
@@ -127,9 +202,9 @@ export function Dashboard() {
   }, [api, auth.authenticated]);
 
   useEffect(() => {
-    if (auth.authenticated && activeTab === "projects") {
-      void loadProjectsLibrary();
-    }
+    if (!auth.authenticated) return;
+    const timeout = window.setTimeout(() => void loadProjectsLibrary(), 0);
+    return () => window.clearTimeout(timeout);
   }, [activeTab, auth.authenticated, loadProjectsLibrary]);
 
   useEffect(() => {
@@ -244,13 +319,17 @@ export function Dashboard() {
       return;
     }
     setFile(nextFile);
-    if (projectName === "Novo episódio") {
-      setProjectName(nextFile.name.replace(/\.[^.]+$/, ""));
-    }
+    setFilePreviewUrl(URL.createObjectURL(nextFile));
   }
 
-  async function createProject() {
-    return api.createProject(projectName.trim() || "Vídeo sem título");
+  function clearSelectedFile() {
+    setFile(undefined);
+    setFilePreviewUrl(undefined);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  async function createProject(name: string) {
+    return api.createProject(name.trim() || "Vídeo sem título");
   }
 
   async function processFile() {
@@ -258,7 +337,7 @@ export function Dashboard() {
     setBusy(true);
     setError(undefined);
     try {
-      const nextProject = await createProject();
+      const nextProject = await createProject(file.name.replace(/\.[^.]+$/, ""));
       setProject(nextProject);
       const ticket = await api.createUpload(nextProject.id, file);
       setVideo(ticket.video);
@@ -279,9 +358,10 @@ export function Dashboard() {
   async function processUrl() {
     setBusy(true);
     setError(undefined);
+    let parsedUrl: URL;
     try {
-      const parsed = new URL(sourceUrlInput);
-      if (parsed.protocol !== "https:") throw new Error();
+      parsedUrl = new URL(sourceUrlInput);
+      if (parsedUrl.protocol !== "https:") throw new Error();
     } catch {
       setError("Informe uma URL HTTPS válida.");
       setBusy(false);
@@ -289,7 +369,8 @@ export function Dashboard() {
     }
 
     try {
-      const nextProject = await createProject();
+      const sourceName = parsedUrl.hostname.replace(/^www\./, "");
+      const nextProject = await createProject(`Vídeo de ${sourceName}`);
       setProject(nextProject);
       const result = await api.createFromUrl(nextProject.id, sourceUrlInput);
       setVideo(result.video);
@@ -350,19 +431,29 @@ export function Dashboard() {
     setClips([]);
     setSourceUrl(undefined);
     setDurationMs(0);
-    setFile(undefined);
+    clearSelectedFile();
     setSourceUrlInput("");
     setUploadProgress(undefined);
     setError(undefined);
-    setProjectName("Novo episódio");
+    setMode("url");
     setActiveTab("create");
+  }
+
+  function focusCreateMode(nextMode: InputMode, aspect?: string) {
+    setActiveTab("create");
+    setMode(nextMode);
+    if (aspect) setTargetAspect(aspect);
+    window.requestAnimationFrame(() => {
+      document.getElementById("novo-video")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (nextMode === "url") urlInputRef.current?.focus();
+    });
   }
 
   if (restoring) {
     return (
       <main>
         <header className="topbar">
-          <span className="brand"><span className="brand-mark"><Clapperboard size={19} /></span><span>ClipForge</span><small>OPUS</small></span>
+          <span className="brand"><span className="brand-mark"><Clapperboard size={19} /></span><span>ClipForge</span><small>AI</small></span>
           <span />
           <AccountControl />
         </header>
@@ -377,9 +468,21 @@ export function Dashboard() {
 
   return (
     <div className="app-shell">
-      {/* Recorte Sidebar (84px) */}
       <aside className="app-sidebar">
-        <div className="logo-mark" title="ClipForge Recorte AI">R</div>
+        <div className="sidebar-brand" title="ClipForge AI Studio">
+          <span className="logo-mark"><Clapperboard size={20} /></span>
+          <span className="sidebar-brand-copy">
+            <strong>ClipForge</strong>
+            <small>AI VIDEO STUDIO</small>
+          </span>
+        </div>
+
+        <button className="sidebar-create-button" type="button" onClick={startNewProject}>
+          <Plus size={17} />
+          Criar novo vídeo
+        </button>
+
+        <span className="sidebar-section-label">Workspace</span>
         <nav className="side-nav" aria-label="Navegação principal">
           <button
             type="button"
@@ -388,6 +491,7 @@ export function Dashboard() {
             title="Novo projeto"
           >
             <LayoutGrid size={20} />
+            <span>Visão geral</span>
           </button>
           <button
             type="button"
@@ -399,108 +503,123 @@ export function Dashboard() {
             title="Meus Projetos"
           >
             <Film size={20} />
+            <span>Meus projetos</span>
           </button>
           <button type="button" title="Modelos de Legenda" onClick={() => setActiveTab("create")}>
             <Type size={20} />
+            <span>Estilos de legenda</span>
+            <small>Em breve</small>
           </button>
           <button type="button" title="Análises" onClick={() => setBillingOpen(true)}>
             <BarChart3 size={20} />
+            <span>Desempenho</span>
           </button>
+        </nav>
+
+        <div className="sidebar-usage">
+          <span className="sidebar-usage-icon"><Sparkles size={15} /></span>
+          <div>
+            <strong>30 min disponíveis</strong>
+            <span>Plano gratuito</span>
+          </div>
+          <div className="sidebar-usage-track"><span style={{ width: "22%" }} /></div>
+          <button type="button" onClick={() => setBillingOpen(true)}>Ver planos</button>
+        </div>
+
+        <nav className="side-nav side-bottom-nav" aria-label="Conta">
           <button type="button" title="Configurações" onClick={() => setBillingOpen(true)}>
             <Settings size={20} />
+            <span>Configurações</span>
           </button>
         </nav>
         <div className="side-bottom">
-          <div className="avatar" title="Minha conta">LC</div>
+          <div className="avatar" title="Minha conta">CF</div>
+          <div className="sidebar-account-copy">
+            <strong>Creator local</strong>
+            <span>Workspace pessoal</span>
+          </div>
+          <AccountControl />
         </div>
       </aside>
 
       {/* Main Content Area */}
       <main className="app-main">
-        {/* Topline & Breadcrumb */}
         <div className="topline">
           <div>
             <div className="crumb">
-              Projetos <span>/ {project ? project.name : "Novo episódio"}</span>
+              ClipForge Studio <span>/ {project ? project.name : activeTab === "projects" ? "Projetos" : "Criar"}</span>
             </div>
-            <div className="accent-title-group">
-              <h2>{ready ? project?.name ?? "Resultado do Corte" : activeTab === "projects" ? "Biblioteca de Projetos" : "Recorte — Painel de Clipes IA"}</h2>
-              <span className="accent-bar" />
-            </div>
-            <div className="status-row">
-              <span className="pill-mint">
-                <span className="pulse" /> {ready ? "IA concluiu o corte" : processing ? "Processando vídeo com IA..." : "Pronto para novo corte"}
-              </span>
-              <span className="dot-sep">{durationMs ? formatDuration(durationMs) : "Origem MP4/YouTube"}</span>
-              <span className="dot-sep">{project?.createdAt ? new Date(project.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "Ativo agora"}</span>
+            <div className="page-title-group">
+              <h2>{ready ? project?.name ?? "Resultado do corte" : activeTab === "projects" ? "Seus projetos" : "Olá, creator"}</h2>
+              <p>{ready ? "Revise, edite e exporte os melhores momentos encontrados pela IA." : activeTab === "projects" ? "Continue de onde parou ou encontre uma criação anterior." : "Seu próximo lote de cortes pode começar agora."}</p>
             </div>
           </div>
 
-          <div className="actions" style={{ display: "flex", gap: 10 }}>
+          <div className="actions">
+            <span className="system-status"><i /> Sistema operacional</span>
             {ready && clips.length > 0 ? (
               <button className="button button-secondary" type="button" onClick={() => clips[0] && api.getDownloadUrl(clips[0].id).then((url) => window.open(url, "_blank"))}>
                 <Download size={15} /> Baixar tudo
               </button>
             ) : null}
-            <button className="button button-primary" type="button" onClick={startNewProject}>
-              <Plus size={15} /> Novo projeto
-            </button>
-            {auth.authenticated ? <AccountControl /> : null}
+            {ready || activeTab === "projects" ? (
+              <button className="button button-primary" type="button" onClick={startNewProject}>
+                <Plus size={15} /> Novo projeto
+              </button>
+            ) : (
+              <button className="button button-secondary" type="button" onClick={() => setBillingOpen(true)}>
+                <Sparkles size={15} /> Conhecer planos
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Stat Strip (4 Metric Columns) */}
-        <div className="stats-strip">
+        {ready ? <div className="stats-strip">
           <div className="stat-box">
-            <div className="stat-box-label">Clipes gerados</div>
+            <span className="stat-icon"><Scissors size={17} /></span>
+            <div className="stat-box-label">Clipes neste projeto</div>
             <div className="stat-box-value">
-              {clips.length || (ready ? 14 : 0)} <small>+6 acima do ritmo</small>
+              {clips.length} <small>{clips.length ? "prontos para publicar" : "aguardando vídeo"}</small>
             </div>
           </div>
           <div className="stat-box">
-            <div className="stat-box-label">Score médio de viralização</div>
+            <span className="stat-icon stat-icon-blue"><Gauge size={17} /></span>
+            <div className="stat-box-label">Score médio da IA</div>
             <div className="stat-box-value">
-              {clips.length ? Math.round(clips.reduce((acc, c) => acc + c.score, 0) / clips.length) : 81}<small>/100</small>
+              {clips.length ? Math.round(clips.reduce((acc, c) => acc + c.score, 0) / clips.length) : "—"}<small>{clips.length ? "/100" : "sem análise"}</small>
             </div>
           </div>
           <div className="stat-box">
-            <div className="stat-box-label">Tempo economizado</div>
+            <span className="stat-icon stat-icon-amber"><FileVideo2 size={17} /></span>
+            <div className="stat-box-label">Formato de saída</div>
             <div className="stat-box-value">
-              3h 20m<small>vs. corte manual</small>
+              {targetAspect}<small>Shorts · Reels · TikTok</small>
             </div>
           </div>
           <div className="stat-box">
-            <div className="stat-box-label">Legendas geradas</div>
+            <span className="stat-icon stat-icon-status"><Bot size={17} /></span>
+            <div className="stat-box-label">Pipeline inteligente</div>
             <div className="stat-box-value">
-              {clips.length || (ready ? 14 : 0)}<small>auto-sincronizadas</small>
+              {processing ? "Ativo" : ready ? "Concluído" : "Pronto"}<small>Whisper + IA editorial</small>
             </div>
           </div>
-        </div>
+        </div> : null}
 
         {activeTab === "projects" ? (
           <section className="projects-section">
-            <div className="projects-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-              <div className="accent-title-group">
-                <span className="eyebrow">Biblioteca de Vídeos</span>
-                <h3>Meus Projetos Salvos</h3>
-                <span className="accent-bar" />
+            <div className="projects-header">
+              <div className="section-heading">
+                <span className="eyebrow">Biblioteca de vídeos</span>
+                <h3>Continue criando</h3>
+                <p>Todos os seus vídeos, cortes e versões organizados em um só lugar.</p>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div className="projects-toolbar">
                 <input
+                  className="search-input"
                   type="search"
                   placeholder="Buscar projeto por nome..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{
-                    padding: "9px 16px",
-                    borderRadius: "999px",
-                    border: "1px solid var(--line-light)",
-                    background: "rgba(255, 255, 255, 0.04)",
-                    color: "#f8fafc",
-                    fontSize: 12,
-                    outline: "none",
-                    width: 240,
-                  }}
                 />
                 <button className="button button-primary" type="button" onClick={startNewProject}>
                   <Plus size={16} /> Criar Novo Vídeo
@@ -561,45 +680,130 @@ export function Dashboard() {
         ) : !ready ? (
           <div className="landing-shell" id="top">
             <section className="hero-copy">
-              <span className="announcement"><Sparkles size={14} /> IA encontra os momentos virais por você</span>
-              <h1>Um vídeo longo.<br /><em>Vários cortes que prendem.</em></h1>
+              <span className="announcement"><Sparkles size={14} /> Criação de vídeo com IA, sem complicação</span>
+              <h1>Um vídeo longo. <em>Vários cortes prontos.</em></h1>
               <p>
-                Transforme podcasts, aulas e lives em Shorts verticais com enquadramento 9:16,
-                legendas karaokê e score de viralidade pronto para publicar.
+                Envie seu conteúdo e deixe a ClipForge encontrar os melhores momentos,
+                reenquadrar, legendar e preparar tudo para publicar.
               </p>
               <div className="hero-proof">
-                <span><Check size={15} /> 5–10 cortes com Virality Score</span>
-                <span><Check size={15} /> Legendas sincronizadas estilo Hormozi</span>
-                <span><Check size={15} /> Edição automática em 1 clique</span>
+                <span><Check size={15} /> Score de potencial viral</span>
+                <span><Check size={15} /> Legendas palavra por palavra</span>
+                <span><Check size={15} /> Shorts, Reels e TikTok</span>
               </div>
             </section>
 
             <section className="upload-card" id="novo-video">
               <div className="card-topline">
                 <div>
-                  <span className="eyebrow">Crie um novo corte</span>
-                  <h2>Comece com o vídeo original</h2>
+                  <span className="eyebrow">Comece em poucos cliques</span>
+                  <h2>Qual vídeo vamos transformar hoje?</h2>
                 </div>
-                <LockKeyhole size={18} aria-label="Upload protegido" />
+                <span className="secure-upload"><LockKeyhole size={14} /> Upload protegido</span>
               </div>
 
-              <label className="project-name-field">
-                Nome do projeto
-                <input value={projectName} onChange={(event) => setProjectName(event.target.value)} maxLength={100} />
-              </label>
-
-              <div className="source-tabs" role="tablist" aria-label="Origem do vídeo">
-                <button type="button" role="tab" aria-selected={mode === "file"} className={mode === "file" ? "active" : ""} onClick={() => setMode("file")}>
-                  <CloudUpload size={16} /> Upload de Arquivo
-                </button>
-                <button type="button" role="tab" aria-selected={mode === "url"} className={mode === "url" ? "active" : ""} onClick={() => setMode("url")}>
-                  <Link2 size={16} /> Link do Vídeo
-                </button>
+              <div className="source-composer">
+                {mode === "url" ? (
+                  <>
+                    <label className="url-primary-field">
+                      <span className="sr-only">Link público do vídeo</span>
+                      <span className="url-input">
+                        <Link2 size={18} />
+                        <input
+                          ref={urlInputRef}
+                          type="url"
+                          inputMode="url"
+                          placeholder="Cole um link do YouTube, Google Drive, Vimeo..."
+                          value={sourceUrlInput}
+                          onChange={(event) => setSourceUrlInput(event.target.value)}
+                        />
+                      </span>
+                    </label>
+                    {remoteVideoPreview ? (
+                      <SelectedVideoPreview
+                        preview={remoteVideoPreview}
+                        onRemove={() => {
+                          setSourceUrlInput("");
+                          urlInputRef.current?.focus();
+                        }}
+                      />
+                    ) : null}
+                    <div className="source-options" aria-label="Outras formas de adicionar vídeo">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("file");
+                          window.requestAnimationFrame(() => fileInputRef.current?.click());
+                        }}
+                      >
+                        <CloudUpload size={15} /> Enviar arquivo
+                      </button>
+                      <button type="button" title="Cole um link compartilhável do Google Drive no campo acima" onClick={() => urlInputRef.current?.focus()}>
+                        <Globe size={15} /> Google Drive
+                      </button>
+                    </div>
+                    <p className="source-helper">Use um link HTTPS público ou compartilhável.</p>
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!sourceUrlInput || busy || !auth.authenticated} onClick={() => void processUrl()}>
+                      {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <input ref={fileInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" onChange={(event) => validateFile(event.target.files?.[0])} />
+                    <div
+                      className={`dropzone ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => fileInputRef.current?.click()}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") fileInputRef.current?.click();
+                      }}
+                      onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+                      onDragLeave={() => setDragging(false)}
+                      onDrop={(event) => { event.preventDefault(); setDragging(false); validateFile(event.dataTransfer.files[0]); }}
+                    >
+                      {file ? (
+                        <div className="selected-file">
+                          <span className="file-icon"><FileVideo2 /></span>
+                          <span><strong>{file.name}</strong><small>{formatBytes(file.size)} · pronto para enviar</small></span>
+                          <button type="button" aria-label="Remover arquivo" onClick={(event) => { event.stopPropagation(); clearSelectedFile(); }}><X size={17} /></button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="upload-icon"><CloudUpload /></span>
+                          <strong>Arraste seu vídeo para cá</strong>
+                          <span>ou clique para escolher do computador</span>
+                          <small>MP4, MOV, MKV ou WebM · até 5 GB</small>
+                        </>
+                      )}
+                    </div>
+                    {file && filePreviewUrl ? (
+                      <SelectedVideoPreview
+                        preview={{
+                          kind: "video",
+                          source: filePreviewUrl,
+                          title: file.name,
+                          meta: `${formatBytes(file.size)} · arquivo local`,
+                        }}
+                        onRemove={clearSelectedFile}
+                      />
+                    ) : null}
+                    <div className="source-options">
+                      <button className="active" type="button" onClick={() => fileInputRef.current?.click()}><CloudUpload size={15} /> Enviar arquivo</button>
+                      <button type="button" onClick={() => focusCreateMode("url")}><Link2 size={15} /> Usar link</button>
+                    </div>
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!file || busy || !auth.authenticated} onClick={() => void processFile()}>
+                      {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
+                    </button>
+                  </>
+                )}
               </div>
 
-              {/* Opus Style Preset Options */}
-              <div className="preset-settings-block">
-                <div className="eyebrow" style={{ marginBottom: "4px" }}><Sliders size={12} style={{ display: "inline", marginRight: "4px" }} /> Configurações do Corte (Opus AI)</div>
+              <details className="advanced-settings">
+                <summary>
+                  <span><Sliders size={14} /> Configurações do corte</span>
+                  <small>{audioLang.toUpperCase()} · {targetAspect} · duração automática</small>
+                </summary>
                 <div className="preset-grid">
                   <div className="preset-option">
                     <label><Globe size={11} style={{ display: "inline", marginRight: "4px" }} /> Idioma do áudio</label>
@@ -628,54 +832,7 @@ export function Dashboard() {
                     </select>
                   </div>
                 </div>
-              </div>
-
-              {mode === "file" ? (
-                <>
-                  <input ref={fileInputRef} className="sr-only" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,.mkv" onChange={(event) => validateFile(event.target.files?.[0])} />
-                  <div
-                    className={`dropzone ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => fileInputRef.current?.click()}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") fileInputRef.current?.click();
-                    }}
-                    onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(event) => { event.preventDefault(); setDragging(false); validateFile(event.dataTransfer.files[0]); }}
-                  >
-                    {file ? (
-                      <div className="selected-file">
-                        <span className="file-icon"><FileVideo2 /></span>
-                        <span><strong>{file.name}</strong><small>{formatBytes(file.size)} · pronto para enviar</small></span>
-                        <button type="button" aria-label="Remover arquivo" onClick={(event) => { event.stopPropagation(); setFile(undefined); }}><X size={17} /></button>
-                      </div>
-                    ) : (
-                      <>
-                        <span className="upload-icon"><CloudUpload /></span>
-                        <strong>Arraste seu vídeo para cá</strong>
-                        <span>ou clique para escolher do computador</span>
-                        <small>MP4, MOV, MKV ou WebM · até 5 GB</small>
-                      </>
-                    )}
-                  </div>
-                  <button className="button button-primary button-full button-large" type="button" disabled={!file || busy || !auth.authenticated} onClick={() => void processFile()}>
-                    {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Gerar clipes com IA <ArrowRight size={18} />
-                  </button>
-                </>
-              ) : (
-                <div className="url-form">
-                  <label>
-                    Link público do vídeo (YouTube, Drive, etc)
-                    <span className="url-input"><Link2 size={17} /><input type="url" placeholder="https://youtube.com/watch?v=…" value={sourceUrlInput} onChange={(event) => setSourceUrlInput(event.target.value)} /></span>
-                  </label>
-                  <p>Compatível com YouTube, Google Drive e links diretos de vídeo.</p>
-                  <button className="button button-primary button-full button-large" type="button" disabled={!sourceUrlInput || busy || !auth.authenticated} onClick={() => void processUrl()}>
-                    {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Importar e gerar <ArrowRight size={18} />
-                  </button>
-                </div>
-              )}
+              </details>
 
               {!auth.authenticated ? (
                 <div className="auth-notice"><LockKeyhole size={15} /> Entre pelo botão no topo para enviar e acompanhar seus vídeos.</div>
@@ -701,7 +858,7 @@ export function Dashboard() {
             <section className="how-it-works" id="como-funciona">
               <div className="section-heading">
                 <span className="eyebrow">Do bruto ao viral</span>
-                <h2>Como o ClipForge Opus funciona</h2>
+                <h2>Do upload ao corte em quatro etapas</h2>
               </div>
               <div className="feature-grid">
                 <Feature icon={Subtitles} number="01" title="Transcreve" copy="Whisper cria timestamps precisos palavra por palavra." />
@@ -747,7 +904,7 @@ export function Dashboard() {
         )}
 
         <footer style={{ marginTop: 40 }}>
-          <a className="brand brand-footer" href="#top" onClick={startNewProject}><span className="brand-mark"><Clapperboard size={16} /></span>ClipForge Opus</a>
+          <a className="brand brand-footer" href="#top" onClick={startNewProject}><span className="brand-mark"><Clapperboard size={16} /></span>ClipForge AI</a>
           <span>Seus vídeos sempre salvos no seu histórico · Links temporários</span>
         </footer>
 
@@ -757,7 +914,54 @@ export function Dashboard() {
   );
 }
 
-function Feature({ icon: Icon, number, title, copy }: { icon: any; number: string; title: string; copy: string }) {
+function SelectedVideoPreview({
+  preview,
+  onRemove,
+}: {
+  preview: SelectedVideoPreviewData;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="selected-video-preview">
+      <div className="selected-video-media">
+        {preview.kind === "image" && preview.source ? (
+          <div
+            className="selected-video-image"
+            role="img"
+            aria-label={`Imagem de ${preview.title}`}
+            style={{ backgroundImage: `url("${preview.source}")` }}
+          />
+        ) : null}
+        {preview.kind === "video" && preview.source ? (
+          <video
+            src={preview.source}
+            muted
+            playsInline
+            preload="metadata"
+            aria-label={`Prévia de ${preview.title}`}
+            onLoadedMetadata={(event) => {
+              const element = event.currentTarget;
+              if (Number.isFinite(element.duration) && element.duration > 0.2) element.currentTime = 0.1;
+            }}
+          />
+        ) : null}
+        {preview.kind === "placeholder" ? (
+          <span className="selected-video-placeholder"><FileVideo2 size={28} /></span>
+        ) : null}
+      </div>
+      <div className="selected-video-copy">
+        <span>Vídeo selecionado</span>
+        <strong>{preview.title}</strong>
+        <small>{preview.meta}</small>
+      </div>
+      <button className="selected-video-remove" type="button" aria-label="Remover vídeo selecionado" onClick={onRemove}>
+        <X size={16} />
+      </button>
+    </div>
+  );
+}
+
+function Feature({ icon: Icon, number, title, copy }: { icon: LucideIcon; number: string; title: string; copy: string }) {
   return (
     <article className="feature-card">
       <span className="feature-number">{number}</span>

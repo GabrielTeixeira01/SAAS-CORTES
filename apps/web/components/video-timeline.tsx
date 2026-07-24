@@ -13,7 +13,7 @@ type Props = {
   onDuration(durationMs: number): void;
 };
 
-const segmentColors = ["#38bdf8", "#0284c7", "#f59e0b", "#10b981", "#60a5fa"];
+const segmentColors = ["#a78bfa", "#c8ff65", "#f8c76a", "#64d991", "#8fa6ff"];
 
 export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -118,7 +118,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
 
       <div className="timeline-wrap" style={{ minHeight: "180px", position: "relative" }}>
         {/* Peak Markers for each clip */}
-        {clips.map((clip, index) => {
+        {clips.map((clip) => {
           const midMs = (clip.startMs + clip.endMs) / 2;
           const posPct = (midMs / inferredDuration) * 100;
           const tier = clip.score >= 80 ? "high" : "mid";
@@ -156,7 +156,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
               const isHot = matchingClip && matchingClip.score >= 80;
               const isWarm = matchingClip && matchingClip.score < 80;
               const h = matchingClip ? 40 + ((index * 19) % 32) : 14 + ((index * 13) % 22);
-              const bg = isHot ? "linear-gradient(to top, #38bdf8, rgba(56,189,248,0.3))" : isWarm ? "linear-gradient(to top, #f59e0b, rgba(245,158,11,0.3))" : "var(--line-light)";
+              const bg = isHot ? "linear-gradient(to top, #a78bfa, rgba(167,139,250,0.28))" : isWarm ? "linear-gradient(to top, #f8c76a, rgba(248,199,106,0.26))" : "var(--line-light)";
               return <i key={index} style={{ flex: 1, borderRadius: "2px 2px 0 0", minWidth: "2px", height: `${h}px`, background: bg }} />;
             })}
           </div>

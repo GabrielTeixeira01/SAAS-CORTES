@@ -1,14 +1,12 @@
 "use client";
 
 import {
-  Check,
   Download,
   Edit,
   FileText,
   LoaderCircle,
   Play,
   RotateCcw,
-  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -20,7 +18,7 @@ import type { Clip, SubtitleStyle } from "@/lib/types";
 const defaultStyle: SubtitleStyle = {
   fontFamily: "Montserrat Black",
   primaryColor: "#FFFFFF",
-  highlightColor: "#38BDF8",
+  highlightColor: "#C8FF65",
   outlineColor: "#000000",
   outlineWidth: 4,
   position: "CENTER",
@@ -55,7 +53,7 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
     [endMs, maxDuration, startMs],
   );
 
-  const ringColor = clip.score >= 80 ? "#38bdf8" : "#f59e0b";
+  const ringColor = clip.score >= 80 ? "#c8ff65" : "#f8c76a";
   const platformTags = index % 3 === 0 ? ["TikTok", "Reels"] : index % 3 === 1 ? ["Shorts", "Reels"] : ["TikTok", "Shorts"];
 
   async function ensurePreview() {
