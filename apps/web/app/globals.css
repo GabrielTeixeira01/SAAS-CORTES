@@ -1137,6 +1137,12 @@ a {
   font-size: 9px;
 }
 
+.editor-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .dual-range {
   position: relative;
   height: 25px;

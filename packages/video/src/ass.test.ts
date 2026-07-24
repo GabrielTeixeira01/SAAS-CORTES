@@ -18,7 +18,7 @@ describe("ASS helpers", () => {
 });
 
 describe("generateKaraokeAss", () => {
-  it("emits styled karaoke timing tags and wraps long captions", () => {
+  it("highlights only the active word, adds a pop and wraps long captions", () => {
     const ass = generateKaraokeAss(
       [
         { word: "Uma", start: 0, end: 0.2 },
@@ -36,10 +36,12 @@ describe("generateKaraokeAss", () => {
     );
 
     expect(ass).toContain("PlayResX: 1080");
-    // ASS karaoke transitions each syllable from Secondary (base) to Primary (highlight).
-    expect(ass).toContain("Style: Karaoke,Inter,72,&H0000D4FF,&H00FFFFFF");
+    expect(ass).toContain("Style: Karaoke,Inter,48,&H00FFFFFF,&H0000D4FF");
     expect(ass).toContain(",5,60,60,270,1");
-    expect(ass).toContain("{\\k20}Uma {\\k45}ideia\\N{\\k65}surpreendente\\N{\\k40}agora");
+    expect(ass).toContain("{\\b900}{\\c&H0000D4FF\\fscx112\\fscy112\\t(0,120,\\fscx100\\fscy100)}UMA{\\c&H00FFFFFF\\fscx100\\fscy100} IDEIA");
+    expect(ass).toContain("SURPREENDENTE");
+    expect(ass).not.toContain("{\\k");
+    expect(ass.match(/^Dialogue:/gm)).toHaveLength(4);
   });
 
   it("starts a new cue after a long silence", () => {

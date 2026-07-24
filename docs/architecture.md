@@ -12,8 +12,8 @@ flowchart LR
   A -->|5. job idempotente| Q[(Redis / BullMQ)]
   Q --> W[Video worker]
   W --> R
-  W --> O[OpenAI Whisper]
-  W --> C[Anthropic Claude]
+  W --> O[faster-whisper local]
+  W --> C[Ollama Cloud]
   W --> F[FFmpeg + libass]
   W --> P
   B -->|6. polling| A

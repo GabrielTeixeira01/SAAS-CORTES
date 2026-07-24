@@ -17,6 +17,10 @@ export interface AssStyleOptions {
   maxCharactersPerLine?: number;
   maxCueDurationSeconds?: number;
   maxGapSeconds?: number;
+  uppercase?: boolean;
+  activeWordScale?: number;
+  activeWordPopMs?: number;
+  fontWeight?: number;
 }
 
 export interface GenerateAssOptions extends AssStyleOptions {
@@ -34,20 +38,24 @@ interface Cue {
 const DEFAULTS = {
   width: 1080,
   height: 1920,
-  fontFamily: "Montserrat ExtraBold",
-  fontSize: 72,
+  fontFamily: "Montserrat Black",
+  fontSize: 48,
   primaryColor: "#FFFFFF",
-  highlightColor: "#FFD400",
+  highlightColor: "#32FF4D",
   outlineColor: "#000000",
-  position: "BOTTOM" as CaptionPosition,
+  position: "CENTER" as CaptionPosition,
   marginV: 270,
   outline: 5,
-  shadow: 1,
+  shadow: 2,
   bold: true,
-  maxWordsPerCue: 8,
-  maxCharactersPerLine: 26,
-  maxCueDurationSeconds: 4.5,
+  maxWordsPerCue: 4,
+  maxCharactersPerLine: 16,
+  maxCueDurationSeconds: 2.8,
   maxGapSeconds: 0.85,
+  uppercase: true,
+  activeWordScale: 112,
+  activeWordPopMs: 120,
+  fontWeight: 900,
 };
 
 function finiteInRange(value: number, name: string, minimum: number, maximum: number): number {
@@ -114,7 +122,7 @@ function buildCues(words: readonly WordTimestamp[], options: typeof DEFAULTS): C
       current.length >= options.maxWordsPerCue ||
       (first !== undefined && word.end - first.start > options.maxCueDurationSeconds) ||
       (previous !== undefined && word.start - previous.end > options.maxGapSeconds) ||
-      (current.length >= 3 && nextCharacters > options.maxCharactersPerLine * 3);
+      (current.length >= 3 && nextCharacters > options.maxCharactersPerLine * 2);
     if (shouldBreak) flush();
 
     current.push(word);
@@ -124,16 +132,25 @@ function buildCues(words: readonly WordTimestamp[], options: typeof DEFAULTS): C
   return cues;
 }
 
-function karaokeText(cue: Cue, maxCharactersPerLine: number): string {
+function interactiveText(
+  cue: Cue,
+  activeWordIndex: number,
+  options: typeof DEFAULTS,
+): string {
   let lineCharacters = 0;
   return cue.words
     .map((word, index) => {
-      const next = cue.words[index + 1];
-      const timingEnd = next ? Math.max(word.end, next.start) : word.end;
-      const durationCentiseconds = Math.max(1, Math.round((timingEnd - word.start) * 100));
-      const separator = index === 0 ? "" : lineCharacters + 1 + word.word.length > maxCharactersPerLine ? "\\N" : " ";
-      lineCharacters = separator === "\\N" ? word.word.length : lineCharacters + separator.length + word.word.length;
-      return `${separator}{\\k${durationCentiseconds}}${word.word}`;
+      const text = options.uppercase ? word.word.toLocaleUpperCase("pt-BR") : word.word;
+      const separator =
+        index === 0
+          ? ""
+          : lineCharacters + 1 + text.length > options.maxCharactersPerLine
+            ? "\\N"
+            : " ";
+      lineCharacters =
+        separator === "\\N" ? text.length : lineCharacters + separator.length + text.length;
+      if (index !== activeWordIndex) return `${separator}${text}`;
+      return `${separator}{\\c${cssHexToAss(options.highlightColor)}\\fscx${options.activeWordScale}\\fscy${options.activeWordScale}\\t(0,${options.activeWordPopMs},\\fscx100\\fscy100)}${text}{\\c${cssHexToAss(options.primaryColor)}\\fscx100\\fscy100}`;
     })
     .join("");
 }
@@ -151,6 +168,9 @@ export function generateKaraokeAss(
   finiteInRange(options.maxCharactersPerLine, "maxCharactersPerLine", 5, 100);
   finiteInRange(options.maxCueDurationSeconds, "maxCueDurationSeconds", 0.5, 15);
   finiteInRange(options.maxGapSeconds, "maxGapSeconds", 0, 10);
+  finiteInRange(options.activeWordScale, "activeWordScale", 100, 160);
+  finiteInRange(options.activeWordPopMs, "activeWordPopMs", 0, 1_000);
+  finiteInRange(options.fontWeight, "fontWeight", 100, 900);
 
   const alignment = options.position === "TOP" ? 8 : options.position === "CENTER" ? 5 : 2;
   const header = `[Script Info]
@@ -165,14 +185,17 @@ PlayResY: ${options.height}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,${escapeAssText(options.fontFamily)},${options.fontSize},${cssHexToAss(options.highlightColor)},${cssHexToAss(options.primaryColor)},${cssHexToAss(options.outlineColor)},&H80000000,${options.bold ? -1 : 0},0,0,0,100,100,0,0,1,${options.outline},${options.shadow},${alignment},60,60,${options.marginV},1
+Style: Karaoke,${escapeAssText(options.fontFamily)},${options.fontSize},${cssHexToAss(options.primaryColor)},${cssHexToAss(options.highlightColor)},${cssHexToAss(options.outlineColor)},&H80000000,${options.bold ? -1 : 0},0,0,0,100,100,0,0,1,${options.outline},${options.shadow},${alignment},60,60,${options.marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`;
 
-  const dialogue = buildCues(words, options).map(
-    (cue) =>
-      `Dialogue: 0,${formatAssTimestamp(cue.start)},${formatAssTimestamp(cue.end)},Karaoke,,0,0,0,,${karaokeText(cue, options.maxCharactersPerLine)}`,
+  const dialogue = buildCues(words, options).flatMap((cue) =>
+    cue.words.map((word, index) => {
+      const next = cue.words[index + 1];
+      const end = next && next.start > word.start ? next.start : word.end;
+      return `Dialogue: 0,${formatAssTimestamp(word.start)},${formatAssTimestamp(Math.max(word.start + 0.01, end))},Karaoke,,0,0,0,,{\\b${options.fontWeight}}${interactiveText(cue, index, options)}`;
+    }),
   );
   return `${header}\n${dialogue.join("\n")}\n`;
 }

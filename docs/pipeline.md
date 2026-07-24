@@ -17,9 +17,9 @@ Comando equivalente do probe:
 ffprobe -v error -print_format json -show_format -show_streams input.mp4
 ```
 
-## 2. Áudio e Whisper
+## 2. Áudio e faster-whisper
 
-O áudio é convertido para MP3 mono, 16 kHz e 48 kbps, segmentado a cada 600 segundos. Isso mantém cada requisição pequena e permite vídeos longos sem carregar o arquivo inteiro em memória.
+O áudio é convertido para MP3 mono, 16 kHz e 48 kbps, segmentado a cada 600 segundos. Isso limita o uso de memória e permite processar vídeos longos. O modelo é carregado uma vez pelo processo Python de cada job e todos os chunks são transcritos localmente.
 
 ```bash
 ffmpeg -hide_banner -loglevel error -nostdin -y \
@@ -28,11 +28,11 @@ ffmpeg -hide_banner -loglevel error -nostdin -y \
   -reset_timestamps 1 audio-%04d.mp3
 ```
 
-Cada chunk vai para `audio.transcriptions.create` com `response_format=verbose_json` e `timestamp_granularities=[word,segment]`. O offset do chunk é somado a cada palavra e a junção é ordenada pela timeline global. Como a segmentação atual não usa sobreposição, não há deduplicação de fronteira; overlap com reconciliação fonética é uma melhoria posterior para fontes com palavras exatamente sobre o corte.
+O helper `apps/worker/python/transcribe.py` chama faster-whisper com `word_timestamps=True` e emite palavras e segmentos no contrato já usado pelo TypeScript. O offset do chunk é somado a cada palavra e a junção é ordenada pela timeline global. Como a segmentação atual não usa sobreposição, não há deduplicação de fronteira; overlap com reconciliação fonética é uma melhoria posterior para fontes com palavras exatamente sobre o corte.
 
 ## 3. Seleção editorial
 
-A transcrição é compactada em linhas timestampadas e enviada ao Claude. A resposta passa por três barreiras antes de criar registros:
+A transcrição é compactada em linhas timestampadas e enviada ao endpoint `/api/chat` da Ollama Cloud. A chamada usa timeout e retry exponencial para rate limits e falhas transitórias. A resposta passa por três barreiras antes de criar registros:
 
 1. extração de um único JSON balanceado, sem confiar em texto em volta;
 2. schema Zod com score e campos obrigatórios;

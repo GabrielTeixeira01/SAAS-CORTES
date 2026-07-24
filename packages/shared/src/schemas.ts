@@ -51,13 +51,13 @@ export const hexColorSchema = z
   .regex(/^#[0-9A-Fa-f]{6}$/, "Expected a six-digit hex color");
 
 export const subtitleStyleSchema = z.object({
-  fontFamily: z.string().trim().min(1).max(100).default("Montserrat ExtraBold"),
-  fontSize: z.number().int().min(24).max(96).default(58),
+  fontFamily: z.string().trim().min(1).max(100).default("Montserrat Black"),
+  fontSize: z.number().int().min(24).max(96).default(48),
   primaryColor: hexColorSchema.default("#FFFFFF"),
-  highlightColor: hexColorSchema.default("#FFD60A"),
+  highlightColor: hexColorSchema.default("#32FF4D"),
   outlineColor: hexColorSchema.default("#000000"),
   outlineWidth: z.number().int().min(0).max(12).default(4),
-  position: z.enum(["TOP", "CENTER", "BOTTOM"]).default("BOTTOM"),
+  position: z.enum(["TOP", "CENTER", "BOTTOM"]).default("CENTER"),
 });
 export type SubtitleStyle = z.infer<typeof subtitleStyleSchema>;
 

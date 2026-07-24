@@ -240,8 +240,8 @@ async function getOrCreateTranscript(input: {
 }): Promise<TimedTranscript> {
   const existing = storedTranscript(input.video);
   if (existing) {
-    // A persisted transcript proves that the paid transcription step completed
-    // in this or a previous attempt. Consumption is idempotent in usage.ts.
+    // A persisted transcript proves that transcription completed in this or a
+    // previous attempt. Usage accounting remains idempotent in usage.ts.
     await input.onBillableWorkDetected();
     await input.reporter.report(
       {
@@ -269,18 +269,34 @@ async function getOrCreateTranscript(input: {
     outputDirectory: path.join(input.workingDirectory, "audio"),
     chunkSeconds: input.dependencies.env.AUDIO_CHUNK_SECONDS,
   });
-  const transcript = await input.dependencies.ai.transcribe(chunks, async (completed, total) => {
-    // Account for the metered work as soon as Whisper has answered once. This
-    // intentionally also charges silent media and later chunk failures because
-    // the external API call has already incurred cost.
-    if (completed === 1) await input.onBillableWorkDetected();
-    await input.reporter.report({
-      percent: 20 + (completed / total) * 29,
-      databaseStage: "TRANSCRIBING",
-      queueStage: "TRANSCRIBING",
-      message: `Transcrevendo áudio (${completed}/${total})`,
-    });
-  });
+  const transcript = await input.dependencies.ai.transcribe(
+    chunks,
+    async (completed, total) => {
+      // Account for processed media as soon as one local chunk completes. This
+      // preserves the product's existing usage contract across retries.
+      if (completed === 1) await input.onBillableWorkDetected();
+      await input.reporter.report({
+        percent: 20 + (completed / total) * 29,
+        databaseStage: "TRANSCRIBING",
+        queueStage: "TRANSCRIBING",
+        message: `Transcrevendo áudio (${completed}/${total})`,
+      });
+    },
+    async (progress) => {
+      const ratio = "ratio" in progress ? progress.ratio : undefined;
+      await input.reporter.report({
+        percent: ratio === undefined ? (progress.phase === "loading-model" ? 18 : 20) : 20 + ratio * 29,
+        databaseStage: "TRANSCRIBING",
+        queueStage: "TRANSCRIBING",
+        message:
+          progress.phase === "loading-model"
+            ? "Carregando modelo de transcrição local"
+            : ratio === undefined
+              ? "Transcrevendo áudio localmente"
+              : `Transcrevendo áudio localmente (${Math.round(ratio * 100)}%)`,
+      });
+    },
+  );
 
   await prisma.video.update({
     where: { id: input.video.id },
@@ -324,7 +340,7 @@ async function prepareClips(input: {
       percent: 51,
       databaseStage: "ANALYZING_TRANSCRIPT",
       queueStage: "ANALYZING",
-      message: "Claude está selecionando os melhores momentos",
+      message: "A IA está selecionando os melhores momentos",
     },
     true,
   );

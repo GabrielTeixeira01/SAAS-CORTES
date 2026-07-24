@@ -10,7 +10,7 @@
 | PostgreSQL | serviço gerenciado | HA + pooling (PgBouncer) |
 | Redis | serviço gerenciado com persistência | Redis dedicado para BullMQ |
 | Objetos | Cloudflare R2 | mesmo bucket, lifecycle e replicação se necessário |
-| Transcrição | OpenAI Whisper API | faster-whisper em Modal/RunPod/Replicate |
+| Transcrição | faster-whisper local no worker (CPU/int8) | worker GPU com CUDA 12, cuBLAS e cuDNN 9 |
 
 API e worker usam a mesma imagem base Node, mas comandos e escala diferentes. O worker precisa de FFmpeg com `libass`, fontes instaladas e `yt-dlp`; a API não precisa dessas dependências pesadas.
 
@@ -18,7 +18,7 @@ API e worker usam a mesma imagem base Node, mas comandos e escala diferentes. O 
 
 - web: `NEXT_PUBLIC_API_URL`, chaves públicas do Clerk;
 - API: `DATABASE_URL`, `REDIS_URL`, R2, Clerk, Stripe e origens CORS;
-- worker: `DATABASE_URL`, `REDIS_URL`, R2, OpenAI, Anthropic e opções FFmpeg;
+- worker: `DATABASE_URL`, `REDIS_URL`, R2, `OLLAMA_API_KEY`, opções faster-whisper e FFmpeg;
 - nunca exponha secrets de IA, R2, Stripe ou banco com prefixo `NEXT_PUBLIC_`.
 
 Rode `npm run db:generate` no build e `npm run db:deploy` uma única vez por release antes de trocar tráfego. Não execute `prisma migrate dev` em produção.
@@ -35,7 +35,7 @@ Uma política de lifecycle pode remover:
 
 ## Capacidade
 
-No MVP, o gargalo é encode CPU, não GPU: use um worker com pelo menos 4 vCPU e concurrency 1. Meça tempo por minuto de fonte antes de aumentar concurrency. Quando faster-whisper entrar, separe transcrição GPU do render CPU em filas diferentes; assim um encode longo não mantém uma GPU ociosa.
+No perfil padrão, transcrição e encode disputam CPU: use um worker com pelo menos 4 vCPU e concurrency 1. Meça tempo por minuto de fonte antes de aumentar concurrency. Para GPU, use uma imagem com CUDA 12, cuBLAS e cuDNN 9 e configure `WHISPER_DEVICE=cuda` e `WHISPER_COMPUTE_TYPE=float16`; em escala maior, separar transcrição GPU do render CPU em filas diferentes evita manter uma GPU ociosa durante o encode.
 
 ## Observabilidade mínima
 
@@ -47,7 +47,7 @@ No MVP, o gargalo é encode CPU, não GPU: use um worker com pelo menos 4 vCPU e
 
 ## Segurança operacional
 
-Mantenha `AUTH_MODE=clerk` em produção, valide ownership em toda leitura/escrita, bloqueie hosts privados na ingestão por URL e revalide redirects/DNS no downloader. Use limites de duração e bytes antes de chamar Whisper/Claude, rate limit por usuário e reservas atômicas de minutos para impedir consumo concorrente acima do plano.
+Mantenha `AUTH_MODE=clerk` em produção, valide ownership em toda leitura/escrita, bloqueie hosts privados na ingestão por URL e revalide redirects/DNS no downloader. Use limites de duração e bytes antes de executar a transcrição/análise, rate limit por usuário e reservas atômicas de minutos para impedir consumo concorrente acima do plano.
 
 Configure também uma regra de lifecycle no R2 para remover uploads sem conclusão após 24 horas. A API limita uploads pendentes e jobs ativos por usuário, mas o lifecycle é a barreira durável contra objetos órfãos quando um browser abandona o envio.
 

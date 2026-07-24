@@ -9,17 +9,26 @@ const optionalNonemptyString = z.preprocess(
 
 const workerEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  OPENAI_API_KEY: z.string().trim().min(1),
-  OPENAI_TRANSCRIPTION_MODEL: z.string().trim().min(1).default("whisper-1"),
+  OLLAMA_API_KEY: z.string().trim().min(1),
+  OLLAMA_API_URL: z.string().url().default("https://ollama.com/api"),
+  OLLAMA_MODEL: z.string().trim().min(1).default("gpt-oss:120b"),
+  OLLAMA_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1_000).default(10 * 60_000),
+  OLLAMA_MAX_RETRIES: z.coerce.number().int().min(0).max(10).default(3),
   TRANSCRIPTION_LANGUAGE: optionalNonemptyString.default("pt"),
-  ANTHROPIC_API_KEY: z.string().trim().min(1),
-  ANTHROPIC_MODEL: z.string().trim().min(1),
+  PYTHON_PATH: z.string().trim().min(1).default("python3"),
+  WHISPER_SCRIPT_PATH: optionalNonemptyString,
+  WHISPER_MODEL: z.string().trim().min(1).default("small"),
+  WHISPER_DEVICE: z.enum(["auto", "cpu", "cuda"]).default("auto"),
+  WHISPER_COMPUTE_TYPE: z
+    .enum(["auto", "int8", "int8_float16", "float16", "float32"])
+    .default("auto"),
+  WHISPER_PROCESS_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(6 * 60 * 60_000),
   FFMPEG_PATH: z.string().trim().min(1).default("ffmpeg"),
   FFPROBE_PATH: z.string().trim().min(1).default("ffprobe"),
   YTDLP_PATH: z.string().trim().min(1).default("yt-dlp"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
   WORKER_TEMP_DIR: optionalNonemptyString,
-  AUDIO_CHUNK_SECONDS: z.coerce.number().int().min(60).max(1_800).default(600),
+  AUDIO_CHUNK_SECONDS: z.coerce.number().int().min(60).max(1_800).default(120),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(5_368_709_120),
   MAX_STORED_BYTES_PER_USER: z.coerce
     .number()

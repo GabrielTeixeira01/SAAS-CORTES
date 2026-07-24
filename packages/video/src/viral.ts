@@ -95,7 +95,7 @@ function extractFirstJsonValue(input: string): string {
       if (depth === 0) return input.slice(start, index + 1);
     }
   }
-  throw new Error("Claude response does not contain a complete JSON object or array");
+  throw new Error("LLM response does not contain a complete JSON object or array");
 }
 
 export interface ParseViralAnalysisOptions {

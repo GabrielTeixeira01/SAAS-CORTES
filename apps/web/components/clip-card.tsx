@@ -16,13 +16,13 @@ import { formatDuration, isJobComplete, isJobFailed } from "@/lib/format";
 import type { Clip, SubtitleStyle } from "@/lib/types";
 
 const defaultStyle: SubtitleStyle = {
-  fontFamily: "Montserrat",
+  fontFamily: "Montserrat Black",
   primaryColor: "#FFFFFF",
-  highlightColor: "#B7FF4A",
+  highlightColor: "#32FF4D",
   outlineColor: "#000000",
   outlineWidth: 4,
-  position: "BOTTOM",
-  fontSize: 64,
+  position: "CENTER",
+  fontSize: 48,
 };
 
 type Props = {
@@ -163,16 +163,21 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
           <div className="clip-editor">
             <div className="editor-heading">
               <strong>Ajuste fino</strong>
-              <button
-                type="button"
-                onClick={() => {
-                  setStartMs(clip.startMs);
-                  setEndMs(clip.endMs);
-                  setStyle({ ...defaultStyle, ...clip.subtitleStyle });
-                }}
-              >
-                <RotateCcw size={13} /> Restaurar
-              </button>
+              <div className="editor-heading-actions">
+                <button type="button" onClick={() => setStyle({ ...defaultStyle })}>
+                  <Sparkles size={13} /> Estilo dinâmico
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartMs(clip.startMs);
+                    setEndMs(clip.endMs);
+                    setStyle({ ...defaultStyle, ...clip.subtitleStyle });
+                  }}
+                >
+                  <RotateCcw size={13} /> Restaurar
+                </button>
+              </div>
             </div>
 
             <div className="dual-range">
@@ -212,7 +217,8 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
               <label>
                 Fonte
                 <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })}>
-                  <option>Montserrat</option>
+                  <option value="Montserrat Black">Montserrat Black</option>
+                  <option value="Montserrat">Montserrat</option>
                   <option>Roboto</option>
                   <option>DejaVu Sans</option>
                   <option>Liberation Sans</option>
@@ -242,7 +248,7 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
               </label>
               <label>
                 Tamanho
-                <input type="number" min={32} max={96} value={style.fontSize} onChange={(event) => setStyle({ ...style, fontSize: Number(event.target.value) })} />
+                <input type="number" min={24} max={96} value={style.fontSize} onChange={(event) => setStyle({ ...style, fontSize: Number(event.target.value) })} />
               </label>
               <label>
                 Contorno

@@ -1,4 +1,4 @@
-# Prompt editorial do Claude
+# Prompt editorial de momentos virais
 
 A implementação está em `packages/video/src/viral.ts`. A transcrição é delimitada como conteúdo não confiável, a resposta é validada com Zod e qualquer timestamp fora do vídeo ou clipe fora de 30–90 segundos é rejeitado.
 

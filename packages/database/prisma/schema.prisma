@@ -243,12 +243,12 @@ model Clip {
   outputSizeBytes       BigInt?         @map("output_size_bytes")
   outputWidth           Int             @default(1080) @map("output_width")
   outputHeight          Int             @default(1920) @map("output_height")
-  captionFontFamily     String          @default("Montserrat") @map("caption_font_family") @db.VarChar(100)
-  captionFontSize       Int             @default(64) @map("caption_font_size")
+  captionFontFamily     String          @default("Montserrat Black") @map("caption_font_family") @db.VarChar(100)
+  captionFontSize       Int             @default(48) @map("caption_font_size")
   captionPrimaryColor   String          @default("#FFFFFF") @map("caption_primary_color") @db.Char(7)
-  captionHighlightColor String          @default("#FDE047") @map("caption_highlight_color") @db.Char(7)
+  captionHighlightColor String          @default("#32FF4D") @map("caption_highlight_color") @db.Char(7)
   captionOutlineColor   String          @default("#000000") @map("caption_outline_color") @db.Char(7)
-  captionPosition       CaptionPosition @default(BOTTOM) @map("caption_position")
+  captionPosition       CaptionPosition @default(CENTER) @map("caption_position")
   renderSettings        Json?           @map("render_settings") @db.JsonB
   failureCode           String?         @map("failure_code") @db.VarChar(80)
   failureMessage        String?         @map("failure_message") @db.Text

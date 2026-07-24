@@ -22,7 +22,7 @@ describe("ffprobe parser", () => {
   });
 });
 
-describe("Whisper chunk parser", () => {
+describe("timestamped transcript chunk parser", () => {
   it("applies chunk offsets to words and segments", () => {
     const transcript = mergeTranscriptChunks([
       {
@@ -54,7 +54,7 @@ describe("Whisper chunk parser", () => {
   });
 });
 
-describe("Claude viral response parser", () => {
+describe("viral analysis response parser", () => {
   const moments = Array.from({ length: 5 }, (_, index) => ({
     start_timestamp: index * 100,
     end_timestamp: index * 100 + 45,

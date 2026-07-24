@@ -20,22 +20,28 @@ RUN npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 
+COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 fonts-montserrat fonts-roboto \
-    && python3 -m pip install --no-cache-dir --break-system-packages yt-dlp \
+    && python3 -m pip install --no-cache-dir --break-system-packages yt-dlp -r /tmp/worker-requirements.txt \
     && fc-cache -f \
+    && rm -f /tmp/worker-requirements.txt \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
     FFMPEG_PATH=ffmpeg \
     FFPROBE_PATH=ffprobe \
     YTDLP_PATH=yt-dlp \
+    PYTHON_PATH=python3 \
+    WHISPER_DEVICE=cpu \
+    WHISPER_COMPUTE_TYPE=int8 \
     WORKER_TEMP_DIR=/tmp/clipforge
 
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/apps/worker/dist ./apps/worker/dist
+COPY --from=build --chown=node:node /app/apps/worker/python ./apps/worker/python
 COPY --from=build --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=build --chown=node:node /app/packages ./packages
 

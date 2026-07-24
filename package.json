@@ -14,7 +14,11 @@
   "scripts": {
     "postinstall": "npm run db:generate",
     "prepare:dev": "npm run db:generate && npm run build:packages",
+    "services:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-native-services.ps1",
+    "services:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-native-services.ps1",
     "dev": "npm run prepare:dev && concurrently -k -n shared,database,storage,queue,video,web,api,worker -c blue,gray,yellow,red,white,cyan,green,magenta \"npm run build -w @clipforge/shared -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/database -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/storage -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/queue -- --watch --preserveWatchOutput\" \"npm run build -w @clipforge/video -- --watch --preserveWatchOutput\" \"npm run dev -w @clipforge/web\" \"npm run dev -w @clipforge/api\" \"npm run dev -w @clipforge/worker\"",
+    "native:start": "powershell -ExecutionPolicy Bypass -File scripts/start-native-services.ps1",
+    "native:stop": "powershell -ExecutionPolicy Bypass -File scripts/stop-native-services.ps1",
     "build:packages": "npm run build -w @clipforge/shared && npm run build -w @clipforge/database && npm run build -w @clipforge/storage && npm run build -w @clipforge/queue && npm run build -w @clipforge/video",
     "build": "npm run db:generate && npm run build:packages && npm run build -w @clipforge/api && npm run build -w @clipforge/worker && npm run build -w @clipforge/web",
     "typecheck": "npm run db:generate && npm run build:packages && npm run typecheck --workspaces --if-present",

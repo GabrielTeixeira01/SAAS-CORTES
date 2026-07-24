@@ -24,8 +24,8 @@ export async function lockUserAdmission(
   transaction: Prisma.TransactionClient,
   userId: string,
 ): Promise<void> {
-  await transaction.$queryRaw(
-    Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(CAST(${userId} AS text), 0))`,
+  await transaction.$queryRaw<Array<{ lockResult: string | null }>>(
+    Prisma.sql`SELECT CAST(pg_advisory_xact_lock(hashtextextended(CAST(${userId} AS text), 0)) AS text) AS "lockResult"`,
   );
 }
 

@@ -1,5 +1,6 @@
 import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { runCommand, type CommandRunner } from "./command.js";
 import type { AudioChunk, MediaProbe } from "./types.js";
@@ -67,17 +68,22 @@ export function parseFfprobeJson(raw: string): MediaProbe {
 export interface VideoToolsOptions {
   ffmpegPath?: string;
   ffprobePath?: string;
+  fontsDirectory?: string;
   runner?: CommandRunner;
 }
+
+const defaultFontsDirectory = fileURLToPath(new URL("../assets/fonts", import.meta.url));
 
 export class VideoTools {
   private readonly ffmpegPath: string;
   private readonly ffprobePath: string;
+  private readonly fontsDirectory: string;
   private readonly runner: CommandRunner;
 
   constructor(options: VideoToolsOptions = {}) {
     this.ffmpegPath = options.ffmpegPath ?? "ffmpeg";
     this.ffprobePath = options.ffprobePath ?? "ffprobe";
+    this.fontsDirectory = options.fontsDirectory ?? defaultFontsDirectory;
     this.runner = options.runner ?? runCommand;
   }
 
@@ -182,11 +188,12 @@ export class VideoTools {
     const width = input.width ?? 1080;
     const height = input.height ?? 1920;
     const subtitle = escapeFfmpegFilterPath(path.resolve(input.subtitlePath));
+    const fontsDirectory = escapeFfmpegFilterPath(path.resolve(this.fontsDirectory));
     const filter = [
       `scale=${width}:${height}:force_original_aspect_ratio=increase`,
       `crop=${width}:${height}`,
       "setsar=1",
-      `ass=filename=${subtitle}`,
+      `ass=filename=${subtitle}:fontsdir=${fontsDirectory}`,
     ].join(",");
 
     let progressBuffer = "";
