@@ -3,6 +3,8 @@
 import {
   Check,
   Download,
+  Edit,
+  FileText,
   LoaderCircle,
   Play,
   RotateCcw,
@@ -18,7 +20,7 @@ import type { Clip, SubtitleStyle } from "@/lib/types";
 const defaultStyle: SubtitleStyle = {
   fontFamily: "Montserrat Black",
   primaryColor: "#FFFFFF",
-  highlightColor: "#32FF4D",
+  highlightColor: "#38BDF8",
   outlineColor: "#000000",
   outlineWidth: 4,
   position: "CENTER",
@@ -52,6 +54,9 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
     }),
     [endMs, maxDuration, startMs],
   );
+
+  const ringColor = clip.score >= 80 ? "#38bdf8" : "#f59e0b";
+  const platformTags = index % 3 === 0 ? ["TikTok", "Reels"] : index % 3 === 1 ? ["Shorts", "Reels"] : ["TikTok", "Shorts"];
 
   async function ensurePreview() {
     if (previewUrl) return previewUrl;
@@ -117,155 +122,221 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
   }
 
   return (
-    <article className="clip-card">
-      <div className="clip-preview">
+    <article className="clip-card" style={{ background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "16px", overflow: "hidden" }}>
+      {/* Thumbnail 9:16 */}
+      <div className="clip-thumb" style={{ position: "relative", aspectRatio: "9/16", background: "linear-gradient(160deg, #1e293b, #0f172a)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+        {/* Score Ring */}
+        <div className="score-ring" style={{ "--score": clip.score, "--ring-color": ringColor } as React.CSSProperties}>
+          {clip.score}
+        </div>
+
+        {/* Duration Badge */}
+        <div className="duration-badge">{formatDuration(duration)}</div>
+
+        {/* Mini Waveform */}
+        <div className="waveform-mini">
+          {Array.from({ length: 24 }, (_, i) => (
+            <div key={i} className="bar" style={{ height: `${6 + ((i * 11) % 20)}px` }} />
+          ))}
+        </div>
+
+        {/* Video or Play Button */}
         {previewUrl ? (
-          <video src={previewUrl} controls playsInline preload="metadata" />
+          <video src={previewUrl} controls playsInline preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : (
-          <button type="button" onClick={() => void ensurePreview()} disabled={busy === "preview"}>
-            <span className="phone-frame-lines" aria-hidden="true" />
-            <span className="play-chip">
-              {busy === "preview" ? <LoaderCircle className="spin" /> : <Play fill="currentColor" />}
-            </span>
-            <span>Prévia 9:16</span>
+          <button
+            type="button"
+            className="play-btn"
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: "50%",
+              background: "rgba(255,255,255,0.12)",
+              backdropFilter: "blur(8px)",
+              border: "1px solid rgba(255,255,255,0.2)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#fff",
+              cursor: "pointer",
+              zIndex: 2,
+            }}
+            onClick={() => void ensurePreview()}
+            disabled={busy === "preview"}
+          >
+            {busy === "preview" ? <LoaderCircle className="spin" size={18} /> : <Play fill="currentColor" size={18} style={{ marginLeft: 2 }} />}
           </button>
         )}
-        <span className="clip-number">#{String(index + 1).padStart(2, "0")}</span>
-        <span className="clip-duration">{formatDuration(duration)}</span>
+
+        {/* Platform Tags */}
+        <div className="platform-row">
+          {platformTags.map((tag) => (
+            <span key={tag} className="platform-tag">{tag}</span>
+          ))}
+        </div>
       </div>
 
-      <div className="clip-body">
-        <div className="clip-score-row">
-          <span className="score-pill"><Sparkles size={13} /> Potencial {clip.score}</span>
-          <span className={`render-status ${clip.status.toLowerCase()}`}>
-            <Check size={12} /> {clip.status === "READY" ? "Pronto" : clip.status}
+      {/* Clip Body */}
+      <div className="clip-body" style={{ padding: "14px 16px" }}>
+        <h3 className="clip-title" style={{ fontSize: "14px", fontWeight: 700, lineHeight: 1.35, marginBottom: "8px" }}>
+          {clip.title}
+        </h3>
+
+        {/* AI Rationale */}
+        <div className="ai-hook-explanation" style={{ marginBottom: "10px" }}>
+          <Sparkles size={13} />
+          <span>{clip.rationale ?? "Gancho forte e fala com alto potencial de engajamento."}</span>
+        </div>
+
+        <div className="clip-meta" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", fontFamily: "monospace" }}>
+          <span className="cc" style={{ display: "flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
+            <FileText size={12} /> legendado
           </span>
+          <span>9:16</span>
         </div>
-        <h3>{clip.title}</h3>
-        <p>{clip.rationale ?? "Trecho com gancho claro e ideia completa para vídeo curto."}</p>
-        <div className="clip-timecode">
-          <span>{formatDuration(startMs)}</span>
-          <i />
-          <span>{formatDuration(endMs)}</span>
-        </div>
-
-        <div className="clip-actions">
-          <button className="button button-secondary button-small" type="button" onClick={() => setExpanded((value) => !value)}>
-            <SlidersHorizontal size={15} /> Ajustar
-          </button>
-          <button className="button button-primary button-small" type="button" onClick={() => void download()} disabled={Boolean(busy)}>
-            {busy === "download" ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
-            Baixar
-          </button>
-        </div>
-
-        {expanded ? (
-          <div className="clip-editor">
-            <div className="editor-heading">
-              <strong>Ajuste fino</strong>
-              <div className="editor-heading-actions">
-                <button type="button" onClick={() => setStyle({ ...defaultStyle })}>
-                  <Sparkles size={13} /> Estilo dinâmico
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStartMs(clip.startMs);
-                    setEndMs(clip.endMs);
-                    setStyle({ ...defaultStyle, ...clip.subtitleStyle });
-                  }}
-                >
-                  <RotateCcw size={13} /> Restaurar
-                </button>
-              </div>
-            </div>
-
-            <div className="dual-range">
-              <span className="dual-range-fill" style={rangeFill} />
-              <input
-                aria-label="Início do clipe"
-                type="range"
-                min={0}
-                max={maxDuration}
-                step={100}
-                value={startMs}
-                onChange={(event) => setStartMs(Math.min(Number(event.target.value), endMs - 5_000))}
-              />
-              <input
-                aria-label="Fim do clipe"
-                type="range"
-                min={0}
-                max={maxDuration}
-                step={100}
-                value={endMs}
-                onChange={(event) => setEndMs(Math.max(Number(event.target.value), startMs + 5_000))}
-              />
-            </div>
-
-            <div className="time-input-grid">
-              <label>
-                Início (segundos)
-                <input type="number" min={0} step={0.1} value={(startMs / 1000).toFixed(1)} onChange={(event) => setStartMs(Number(event.target.value) * 1000)} />
-              </label>
-              <label>
-                Fim (segundos)
-                <input type="number" min={0} step={0.1} value={(endMs / 1000).toFixed(1)} onChange={(event) => setEndMs(Number(event.target.value) * 1000)} />
-              </label>
-            </div>
-
-            <div className="style-grid">
-              <label>
-                Fonte
-                <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })}>
-                  <option value="Montserrat Black">Montserrat Black</option>
-                  <option value="Montserrat">Montserrat</option>
-                  <option>Roboto</option>
-                  <option>DejaVu Sans</option>
-                  <option>Liberation Sans</option>
-                </select>
-              </label>
-              <label>
-                Posição
-                <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })}>
-                  <option value="TOP">Topo</option>
-                  <option value="CENTER">Centro</option>
-                  <option value="BOTTOM">Base</option>
-                </select>
-              </label>
-              <label className="color-label">
-                Texto
-                <span>
-                  <input type="color" value={style.primaryColor} onChange={(event) => setStyle({ ...style, primaryColor: event.target.value })} />
-                  {style.primaryColor}
-                </span>
-              </label>
-              <label className="color-label">
-                Palavra ativa
-                <span>
-                  <input type="color" value={style.highlightColor} onChange={(event) => setStyle({ ...style, highlightColor: event.target.value })} />
-                  {style.highlightColor}
-                </span>
-              </label>
-              <label>
-                Tamanho
-                <input type="number" min={24} max={96} value={style.fontSize} onChange={(event) => setStyle({ ...style, fontSize: Number(event.target.value) })} />
-              </label>
-              <label>
-                Contorno
-                <input type="number" min={0} max={12} value={style.outlineWidth} onChange={(event) => setStyle({ ...style, outlineWidth: Number(event.target.value) })} />
-              </label>
-            </div>
-
-            {!validRange ? <p className="field-error">O trecho precisa ter entre 5 e 180 segundos.</p> : null}
-            <button className="button button-primary button-full" type="button" disabled={!validRange || Boolean(busy)} onClick={() => void exportClip()}>
-              {busy === "export" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
-              Salvar e gerar nova versão
-            </button>
-          </div>
-        ) : null}
-
-        {message ? <p className="inline-message" role="status">{message}</p> : null}
       </div>
+
+      {/* Card Actions */}
+      <div className="card-actions" style={{ display: "flex", borderTop: "1px solid var(--line)" }}>
+        <button
+          type="button"
+          style={{
+            flex: 1,
+            background: "none",
+            border: "none",
+            padding: "11px 0",
+            color: "var(--text)",
+            fontSize: "12px",
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            cursor: "pointer",
+            borderRight: "1px solid var(--line)",
+          }}
+          onClick={() => void download()}
+          disabled={Boolean(busy)}
+        >
+          {busy === "download" ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
+          Baixar
+        </button>
+        <button
+          type="button"
+          className="primary"
+          style={{
+            flex: 1,
+            background: "none",
+            border: "none",
+            padding: "11px 0",
+            color: "#38bdf8",
+            fontSize: 12,
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            cursor: "pointer",
+          }}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <Edit size={14} />
+          {expanded ? "Fechar" : "Editar"}
+        </button>
+      </div>
+
+      {/* Fine-Tuning Drawer */}
+      {expanded ? (
+        <div className="clip-editor" style={{ padding: "16px", borderTop: "1px solid var(--line)", background: "rgba(0,0,0,0.2)" }}>
+          <div className="editor-heading" style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px" }}>
+            <strong style={{ fontSize: "12px" }}>Ajuste fino</strong>
+            <div className="editor-heading-actions" style={{ display: "flex", gap: "8px" }}>
+              <button type="button" style={{ fontSize: "10px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer" }} onClick={() => setStyle({ ...defaultStyle })}>
+                <Sparkles size={11} /> Estilo dinâmico
+              </button>
+              <button
+                type="button"
+                style={{ fontSize: "10px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer" }}
+                onClick={() => {
+                  setStartMs(clip.startMs);
+                  setEndMs(clip.endMs);
+                  setStyle({ ...defaultStyle, ...clip.subtitleStyle });
+                }}
+              >
+                <RotateCcw size={11} /> Restaurar
+              </button>
+            </div>
+          </div>
+
+          <div className="dual-range" style={{ margin: "10px 0" }}>
+            <span className="dual-range-fill" style={rangeFill} />
+            <input
+              aria-label="Início do clipe"
+              type="range"
+              min={0}
+              max={maxDuration}
+              step={100}
+              value={startMs}
+              onChange={(event) => setStartMs(Math.min(Number(event.target.value), endMs - 5_000))}
+            />
+            <input
+              aria-label="Fim do clipe"
+              type="range"
+              min={0}
+              max={maxDuration}
+              step={100}
+              value={endMs}
+              onChange={(event) => setEndMs(Math.max(Number(event.target.value), startMs + 5_000))}
+            />
+          </div>
+
+          <div className="time-input-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
+            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Início (s)
+              <input type="number" min={0} step={0.1} value={(startMs / 1000).toFixed(1)} onChange={(event) => setStartMs(Number(event.target.value) * 1000)} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }} />
+            </label>
+            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Fim (s)
+              <input type="number" min={0} step={0.1} value={(endMs / 1000).toFixed(1)} onChange={(event) => setEndMs(Number(event.target.value) * 1000)} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }} />
+            </label>
+          </div>
+
+          <div className="style-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
+            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Fonte
+              <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                <option value="Montserrat Black">Montserrat Black</option>
+                <option value="Montserrat">Montserrat</option>
+                <option>Roboto</option>
+              </select>
+            </label>
+            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Posição
+              <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                <option value="TOP">Topo</option>
+                <option value="CENTER">Centro</option>
+                <option value="BOTTOM">Base</option>
+              </select>
+            </label>
+            <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Texto
+              <input type="color" value={style.primaryColor} onChange={(event) => setStyle({ ...style, primaryColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
+            </label>
+            <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
+              Destaque
+              <input type="color" value={style.highlightColor} onChange={(event) => setStyle({ ...style, highlightColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
+            </label>
+          </div>
+
+          {!validRange ? <p className="field-error" style={{ color: "#ef4444", fontSize: "10px" }}>O trecho precisa ter entre 5 e 180 segundos.</p> : null}
+          <button className="button button-primary button-full" type="button" disabled={!validRange || Boolean(busy)} onClick={() => void exportClip()} style={{ marginTop: "10px" }}>
+            {busy === "export" ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
+            Salvar e Renderizar
+          </button>
+        </div>
+      ) : null}
+
+      {message ? <p className="inline-message" role="status" style={{ padding: "8px 12px", fontSize: "11px", color: "var(--muted)" }}>{message}</p> : null}
     </article>
   );
 }

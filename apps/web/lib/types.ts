@@ -3,6 +3,10 @@ export type Project = {
   name: string;
   status?: string;
   createdAt?: string;
+  _count?: {
+    videos?: number;
+    clips?: number;
+  };
 };
 
 export type Video = {

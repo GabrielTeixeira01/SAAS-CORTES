@@ -148,6 +148,16 @@ export class ApiClient {
     return "project" in response ? response.project : response;
   }
 
+  async listProjects(): Promise<Project[]> {
+    const response = await this.request<{ projects?: Project[] } | Project[]>("/v1/projects");
+    if (Array.isArray(response)) return response;
+    return response.projects ?? [];
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    await this.request<void>(`/v1/projects/${projectId}`, { method: "DELETE" });
+  }
+
   async getProject(projectId: string): Promise<{ project: Project; videos: Video[] }> {
     const response = await this.request<{ project: Project; videos?: ApiVideo[] }>(
       `/v1/projects/${projectId}`,

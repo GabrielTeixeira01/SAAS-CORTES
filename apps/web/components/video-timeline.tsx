@@ -13,7 +13,7 @@ type Props = {
   onDuration(durationMs: number): void;
 };
 
-const segmentColors = ["#b7ff4a", "#6fe7f2", "#ffca69", "#be9cff", "#ff7f9d"];
+const segmentColors = ["#38bdf8", "#0284c7", "#f59e0b", "#10b981", "#60a5fa"];
 
 export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -62,16 +62,29 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
   }
 
   return (
-    <section className="source-editor">
-      <div className="section-heading section-heading-inline">
+    <section className="timeline-card-recorte">
+      <div className="section-head">
         <div>
-          <span className="eyebrow">Vídeo original</span>
-          <h2>Revise os cortes na timeline</h2>
+          <div className="section-title" style={{ fontSize: "16px", fontWeight: 700 }}>
+            Linha do tempo de destaques
+          </div>
+          <div className="section-sub" style={{ fontSize: "12px", color: "var(--muted)" }}>
+            A IA varreu o áudio original e marcou os picos de energia que viraram clipes
+          </div>
         </div>
-        <span className="muted-copy">{formatDuration(inferredDuration)}</span>
+        <div className="legend" style={{ display: "flex", gap: "16px", fontSize: "12px", fontFamily: "monospace" }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "#38bdf8", display: "inline-block" }} />
+            Alto potencial
+          </span>
+          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "#f59e0b", display: "inline-block" }} />
+            Potencial moderado
+          </span>
+        </div>
       </div>
 
-      <div className="source-player-shell">
+      <div className="source-player-shell" style={{ marginBottom: "20px" }}>
         {sourceUrl ? (
           <video
             ref={videoRef}
@@ -103,28 +116,68 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
         </button>
       </div>
 
-      <div className="timeline-wrap">
-        <div className="timeline-ruler">
+      <div className="timeline-wrap" style={{ minHeight: "180px", position: "relative" }}>
+        {/* Peak Markers for each clip */}
+        {clips.map((clip, index) => {
+          const midMs = (clip.startMs + clip.endMs) / 2;
+          const posPct = (midMs / inferredDuration) * 100;
+          const tier = clip.score >= 80 ? "high" : "mid";
+          return (
+            <div
+              key={clip.id}
+              className="peak-marker"
+              data-tier={tier}
+              style={{ left: `${posPct}%` }}
+              onClick={() => playClip(clip)}
+              title={`${clip.title} — ${clip.score}/100`}
+            >
+              <div className="peak-score">{clip.score}</div>
+              <div className="peak-dot" />
+              <div className="peak-line" />
+            </div>
+          );
+        })}
+
+        <div className="timeline-ruler" style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", fontFamily: "monospace", marginBottom: "8px" }}>
           {[0, 0.25, 0.5, 0.75, 1].map((point) => (
             <span key={point}>{formatDuration(point * inferredDuration)}</span>
           ))}
         </div>
-        <div className="timeline-track" onClick={seek} role="presentation">
-          <div className="waveform" aria-hidden="true">
-            {Array.from({ length: 86 }, (_, index) => (
-              <i key={index} style={{ height: `${22 + ((index * 17) % 58)}%` }} />
-            ))}
+
+        <div className="timeline-track" onClick={seek} role="presentation" style={{ position: "relative", height: "76px", background: "rgba(255,255,255,0.03)", borderRadius: "10px", border: "1px solid var(--line)" }}>
+          <div className="waveform" aria-hidden="true" style={{ position: "absolute", inset: "8px", display: "flex", alignItems: "flex-end", gap: "2px" }}>
+            {Array.from({ length: 90 }, (_, index) => {
+              const barPct = (index / 90) * 100;
+              const matchingClip = clips.find((c) => {
+                const startPct = (c.startMs / inferredDuration) * 100;
+                const endPct = (c.endMs / inferredDuration) * 100;
+                return barPct >= startPct && barPct <= endPct;
+              });
+              const isHot = matchingClip && matchingClip.score >= 80;
+              const isWarm = matchingClip && matchingClip.score < 80;
+              const h = matchingClip ? 40 + ((index * 19) % 32) : 14 + ((index * 13) % 22);
+              const bg = isHot ? "linear-gradient(to top, #38bdf8, rgba(56,189,248,0.3))" : isWarm ? "linear-gradient(to top, #f59e0b, rgba(245,158,11,0.3))" : "var(--line-light)";
+              return <i key={index} style={{ flex: 1, borderRadius: "2px 2px 0 0", minWidth: "2px", height: `${h}px`, background: bg }} />;
+            })}
           </div>
+
           {clips.map((clip, index) => (
             <button
               type="button"
               className="timeline-segment"
               key={clip.id}
               style={{
+                position: "absolute",
+                top: "6px",
+                bottom: "6px",
                 left: `${(clip.startMs / inferredDuration) * 100}%`,
                 width: `${Math.max(1.5, ((clip.endMs - clip.startMs) / inferredDuration) * 100)}%`,
                 borderColor: segmentColors[index % segmentColors.length],
                 backgroundColor: `${segmentColors[index % segmentColors.length]}22`,
+                borderRadius: "6px",
+                border: "1px solid",
+                cursor: "pointer",
+                overflow: "hidden",
               }}
               title={`${clip.title} · ${formatDuration(clip.startMs)}–${formatDuration(clip.endMs)}`}
               onClick={(event) => {
@@ -132,14 +185,16 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
                 playClip(clip);
               }}
             >
-              <span>{index + 1}</span>
+              <span style={{ fontSize: "9px", fontWeight: 800, color: "#fff", padding: "2px 4px" }}>#{index + 1}</span>
             </button>
           ))}
-          <span className="timeline-playhead" style={{ left: `${(currentMs / inferredDuration) * 100}%` }} />
+
+          <span className="timeline-playhead" style={{ position: "absolute", top: 0, bottom: 0, width: "2px", background: "#fff", left: `${(currentMs / inferredDuration) * 100}%` }} />
         </div>
-        <div className="timeline-legend">
-          <span>{clips.length} momentos encontrados</span>
-          <span>Clique em um bloco para assistir ao trecho</span>
+
+        <div className="timeline-legend" style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", marginTop: "8px" }}>
+          <span>{clips.length} momentos de alta energia marcados pela IA</span>
+          <span>Clique em qualquer pico ou segmento para reproduzir</span>
         </div>
       </div>
     </section>
