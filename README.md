@@ -33,35 +33,10 @@ docs/        arquitetura, API, pipeline, prompt e deploy
 
 ## Execução local
 
-Pré-requisitos: Node.js 22.9+, FFmpeg com `libass`, PostgreSQL, Redis e um bucket S3-compatible. Para links do YouTube, instale também `yt-dlp`. O arquivo `compose.yaml` sobe PostgreSQL, Redis e MinIO; Docker é opcional se esses serviços já existirem.
+ cd "C:\Users\ri-qu\OneDrive\Área de Trabalho\SAAs"
+npm run dev -w @clipforge/web
 
-```bash
-cp .env.example .env
-npm install
-npm run db:generate
-npm run db:push
-npm run dev
-```
 
-### Executar sem Docker (Windows)
-
-O ambiente nativo usa PostgreSQL, Redis e MinIO locais. Os executáveis Redis e MinIO instalados pelo `winget` são iniciados em `C:\tmp\clipforge-native`; o PostgreSQL do projeto usa a mesma pasta e a porta `5432`.
-
-```powershell
-npm run native:start
-npm run db:migrate
-npm run dev
-```
-
-Para parar somente os serviços nativos do projeto:
-
-```powershell
-npm run native:stop
-```
-
-O console do MinIO fica em `http://localhost:9001`. O PostgreSQL instalado anteriormente na porta `51501` permanece intacto; o projeto usa um cluster separado para não alterar dados existentes.
-
-### Windows sem Docker
 
 Com PostgreSQL, Redis para Windows e MinIO instalados, o projeto inicializa os serviços nativos e cria banco e bucket automaticamente:
 
