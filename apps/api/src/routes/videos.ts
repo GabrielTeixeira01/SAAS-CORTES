@@ -250,6 +250,10 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       userId: user.id,
       source: { kind: "UPLOAD", storageKey: video.sourceStorageKey },
       requestedClipCount: input.requestedClipCount,
+      ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
+      ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
+      ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
+      ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
     };
     let queued;
     try {
@@ -342,6 +346,10 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       userId: user.id,
       source: { kind: "URL", url: url.toString() },
       requestedClipCount: input.requestedClipCount,
+      ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
+      ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
+      ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
+      ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
     };
     const created = await prisma.$transaction(async (transaction) => {
       await lockUserAdmission(transaction, user.id);

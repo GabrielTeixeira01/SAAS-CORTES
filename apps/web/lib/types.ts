@@ -25,6 +25,7 @@ export type ProcessingJob = {
   status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELED" | string;
   progress: number;
   stage?: string | null;
+  errorCode?: string | null;
   errorMessage?: string | null;
 };
 

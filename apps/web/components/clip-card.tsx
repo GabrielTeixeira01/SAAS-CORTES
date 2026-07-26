@@ -3,16 +3,17 @@
 import {
   Download,
   Edit,
-  FileText,
+  Heart,
   LoaderCircle,
+  MoreHorizontal,
   Play,
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient } from "@/lib/api";
-import { formatDuration, isJobComplete, isJobFailed } from "@/lib/format";
+import { isJobComplete, isJobFailed } from "@/lib/format";
 import type { Clip, SubtitleStyle } from "@/lib/types";
 
 const defaultStyle: SubtitleStyle = {
@@ -21,7 +22,7 @@ const defaultStyle: SubtitleStyle = {
   highlightColor: "#C8FF65",
   outlineColor: "#000000",
   outlineWidth: 4,
-  position: "CENTER",
+  position: "BOTTOM",
   fontSize: 48,
 };
 
@@ -33,7 +34,14 @@ type Props = {
   onUpdated(): Promise<void>;
 };
 
-export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
+function formatTimeCode(ms: number): string {
+  const totalSeconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [startMs, setStartMs] = useState(clip.startMs);
   const [endMs, setEndMs] = useState(clip.endMs);
@@ -41,6 +49,9 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
   const [previewUrl, setPreviewUrl] = useState<string>();
   const [busy, setBusy] = useState<"preview" | "export" | "download">();
   const [message, setMessage] = useState<string>();
+  const [liked, setLiked] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const maxDuration = Math.max(durationMs, clip.endMs, 1);
   const duration = endMs - startMs;
   const validRange = duration >= 5_000 && duration <= 180_000 && endMs <= maxDuration;
@@ -53,12 +64,9 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
     [endMs, maxDuration, startMs],
   );
 
-  const ringColor = clip.score >= 80 ? "#c8ff65" : "#f8c76a";
-  const platformTags = index % 3 === 0 ? ["TikTok", "Reels"] : index % 3 === 1 ? ["Shorts", "Reels"] : ["TikTok", "Shorts"];
-
-  async function ensurePreview() {
+  async function ensurePreview(showLoading = true) {
     if (previewUrl) return previewUrl;
-    setBusy("preview");
+    if (showLoading) setBusy("preview");
     setMessage(undefined);
     try {
       const url = await api.getDownloadUrl(clip.id);
@@ -68,9 +76,37 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
       setMessage(error instanceof Error ? error.message : "Não foi possível abrir o clipe.");
       return undefined;
     } finally {
-      setBusy(undefined);
+      if (showLoading) setBusy(undefined);
     }
   }
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void ensurePreview(false);
+    // Load each generated clip preview as soon as it appears in the gallery.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip.id]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+
+    function closeMenu(event: MouseEvent) {
+      if (!moreMenuRef.current?.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    }
+
+    function closeMenuWithEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setMoreMenuOpen(false);
+    }
+
+    document.addEventListener("mousedown", closeMenu);
+    document.addEventListener("keydown", closeMenuWithEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeMenu);
+      document.removeEventListener("keydown", closeMenuWithEscape);
+    };
+  }, [moreMenuOpen]);
 
   async function exportClip() {
     if (!validRange) return;
@@ -119,133 +155,138 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
     }
   }
 
+  function restoreAdjustments() {
+    setStartMs(clip.startMs);
+    setEndMs(clip.endMs);
+    setStyle({ ...defaultStyle, ...clip.subtitleStyle });
+    setExpanded(true);
+    setMoreMenuOpen(false);
+  }
+
   return (
-    <article className="clip-card" style={{ background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "16px", overflow: "hidden" }}>
+    <article className="opus-clip-card">
       {/* Thumbnail 9:16 */}
-      <div className="clip-thumb" style={{ position: "relative", aspectRatio: "9/16", background: "linear-gradient(160deg, #1e293b, #0f172a)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-        {/* Score Ring */}
-        <div className="score-ring" style={{ "--score": clip.score, "--ring-color": ringColor } as React.CSSProperties}>
-          {clip.score}
+      <div className="opus-clip-thumb" onClick={() => void ensurePreview()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void ensurePreview(); }}>
+        {/* Timecodes at top */}
+        <div className="opus-clip-timecodes">
+          <span>{formatTimeCode(clip.startMs)}</span>
+          <span>{formatTimeCode(clip.endMs)}</span>
         </div>
 
-        {/* Duration Badge */}
-        <div className="duration-badge">{formatDuration(duration)}</div>
-
-        {/* Mini Waveform */}
-        <div className="waveform-mini">
-          {Array.from({ length: 24 }, (_, i) => (
-            <div key={i} className="bar" style={{ height: `${6 + ((i * 11) % 20)}px` }} />
-          ))}
-        </div>
+        {/* Like button */}
+        <button
+          type="button"
+          className={`opus-clip-like ${liked ? "liked" : ""}`}
+          onClick={(e) => { e.stopPropagation(); setLiked(!liked); }}
+          aria-label="Favoritar"
+        >
+          <Heart size={14} fill={liked ? "#ef4444" : "none"} />
+        </button>
 
         {/* Video or Play Button */}
         {previewUrl ? (
-          <video src={previewUrl} controls playsInline preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          <video
+            src={previewUrl}
+            controls
+            controlsList="nofullscreen noremoteplayback"
+            disablePictureInPicture
+            disableRemotePlayback
+            playsInline
+            muted
+            preload="auto"
+            style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0, zIndex: 3 }}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.preventDefault()}
+            onLoadedMetadata={(event) => {
+              const preview = event.currentTarget;
+              if (Number.isFinite(preview.duration) && preview.duration > 1) {
+                preview.currentTime = Math.min(1, preview.duration / 4);
+              }
+            }}
+          />
         ) : (
           <button
             type="button"
-            className="play-btn"
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: "50%",
-              background: "rgba(255,255,255,0.12)",
-              backdropFilter: "blur(8px)",
-              border: "1px solid rgba(255,255,255,0.2)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#fff",
-              cursor: "pointer",
-              zIndex: 2,
-            }}
-            onClick={() => void ensurePreview()}
+            className="opus-clip-play"
+            onClick={(e) => { e.stopPropagation(); void ensurePreview(); }}
             disabled={busy === "preview"}
           >
-            {busy === "preview" ? <LoaderCircle className="spin" size={18} /> : <Play fill="currentColor" size={18} style={{ marginLeft: 2 }} />}
+            {busy === "preview" ? <LoaderCircle className="spin" size={20} /> : <Play fill="currentColor" size={20} style={{ marginLeft: 2 }} />}
           </button>
         )}
-
-        {/* Platform Tags */}
-        <div className="platform-row">
-          {platformTags.map((tag) => (
-            <span key={tag} className="platform-tag">{tag}</span>
-          ))}
-        </div>
       </div>
 
-      {/* Clip Body */}
-      <div className="clip-body" style={{ padding: "14px 16px" }}>
-        <h3 className="clip-title" style={{ fontSize: "14px", fontWeight: 700, lineHeight: 1.35, marginBottom: "8px" }}>
-          {clip.title}
-        </h3>
-
-        {/* AI Rationale */}
-        <div className="ai-hook-explanation" style={{ marginBottom: "10px" }}>
-          <Sparkles size={13} />
-          <span>{clip.rationale ?? "Gancho forte e fala com alto potencial de engajamento."}</span>
-        </div>
-
-        <div className="clip-meta" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", fontFamily: "monospace" }}>
-          <span className="cc" style={{ display: "flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
-            <FileText size={12} /> legendado
-          </span>
-          <span>9:16</span>
-        </div>
-      </div>
-
-      {/* Card Actions */}
-      <div className="card-actions" style={{ display: "flex", borderTop: "1px solid var(--line)" }}>
-        <button
-          type="button"
-          style={{
-            flex: 1,
-            background: "none",
-            border: "none",
-            padding: "11px 0",
-            color: "var(--text)",
-            fontSize: "12px",
-            fontWeight: 600,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            cursor: "pointer",
-            borderRight: "1px solid var(--line)",
-          }}
-          onClick={() => void download()}
-          disabled={Boolean(busy)}
-        >
+      {/* Action Icons Row */}
+      <div className="opus-clip-actions">
+        <button type="button" onClick={() => void download()} disabled={Boolean(busy)} title="Baixar">
           {busy === "download" ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
-          Baixar
         </button>
-        <button
-          type="button"
-          className="primary"
-          style={{
-            flex: 1,
-            background: "none",
-            border: "none",
-            padding: "11px 0",
-            color: "#38bdf8",
-            fontSize: 12,
-            fontWeight: 700,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            cursor: "pointer",
-          }}
-          onClick={() => setExpanded((v) => !v)}
-        >
+        <button type="button" onClick={() => setExpanded((v) => !v)} title="Editar">
           <Edit size={14} />
-          {expanded ? "Fechar" : "Editar"}
         </button>
+        <div className="opus-clip-more-wrap" ref={moreMenuRef}>
+          <button
+            type="button"
+            className="opus-clip-more"
+            title="Mais opções"
+            aria-haspopup="menu"
+            aria-expanded={moreMenuOpen}
+            onClick={() => setMoreMenuOpen((open) => !open)}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          {moreMenuOpen ? (
+            <div className="opus-clip-menu" role="menu">
+              <button
+                type="button"
+                className="opus-clip-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void download();
+                }}
+                disabled={Boolean(busy)}
+              >
+                <Download size={14} />
+                Baixar vídeo
+              </button>
+              <button
+                type="button"
+                className="opus-clip-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setExpanded(true);
+                  setMoreMenuOpen(false);
+                }}
+              >
+                <Edit size={14} />
+                Abrir ajustes
+              </button>
+              <button
+                type="button"
+                className="opus-clip-menu-item"
+                role="menuitem"
+                onClick={restoreAdjustments}
+              >
+                <RotateCcw size={14} />
+                Restaurar ajustes
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
+
+      {/* Title */}
+      <div className="opus-clip-info">
+        <h3>{clip.title}</h3>
+      </div>
+
+      {/* Status message */}
+      {message ? <p className="opus-clip-message">{message}</p> : null}
 
       {/* Fine-Tuning Drawer */}
       {expanded ? (
-        <div className="clip-editor" style={{ padding: "16px", borderTop: "1px solid var(--line)", background: "rgba(0,0,0,0.2)" }}>
+        <div className="opus-clip-editor">
           <div className="editor-heading" style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px" }}>
             <strong style={{ fontSize: "12px" }}>Ajuste fino</strong>
             <div className="editor-heading-actions" style={{ display: "flex", gap: "8px" }}>
@@ -333,8 +374,6 @@ export function ClipCard({ clip, index, durationMs, api, onUpdated }: Props) {
           </button>
         </div>
       ) : null}
-
-      {message ? <p className="inline-message" role="status" style={{ padding: "8px 12px", fontSize: "11px", color: "var(--muted)" }}>{message}</p> : null}
     </article>
   );
 }

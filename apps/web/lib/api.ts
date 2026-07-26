@@ -14,6 +14,13 @@ type RequestAuth = {
   devUserId?: string;
 };
 
+export type ProcessingOptions = {
+  outputWidth?: number;
+  outputHeight?: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+};
+
 type ApiErrorBody = {
   message?: string;
   error?: string | { message?: string };
@@ -31,7 +38,7 @@ type ApiJob = Omit<Partial<ProcessingJob>, "progress"> & {
   id: string;
   status: string;
   progress?: number | { percent?: number; stage?: string | null; message?: string | null };
-  error?: { message?: string | null } | null;
+  error?: { code?: string | null; message?: string | null } | null;
 };
 
 type ApiClip = Partial<Clip> & {
@@ -81,6 +88,11 @@ function normalizeJob(job: ApiJob): ProcessingJob {
   const progress =
     typeof job.progress === "number" ? job.progress : (job.progress?.percent ?? 0);
   const progressObject = typeof job.progress === "object" ? job.progress : undefined;
+  const errorCode = job.errorCode ?? job.error?.code ?? null;
+  const rawErrorMessage = job.errorMessage ?? job.error?.message ?? null;
+  const friendlyErrorMessage = errorCode === "YTDLP_DOWNLOAD_FAILED"
+    ? "Não foi possível baixar o vídeo pela plataforma de origem. Verifique o link ou tente enviar o arquivo diretamente."
+    : rawErrorMessage;
   return {
     id: job.id,
     videoId: job.videoId ?? null,
@@ -88,7 +100,8 @@ function normalizeJob(job: ApiJob): ProcessingJob {
     status: job.status,
     progress,
     stage: job.stage ?? progressObject?.message ?? progressObject?.stage ?? null,
-    errorMessage: job.errorMessage ?? job.error?.message ?? null,
+    errorCode,
+    errorMessage: friendlyErrorMessage,
   };
 }
 
@@ -119,11 +132,19 @@ export class ApiClient {
     if (token) headers.set("authorization", `Bearer ${token}`);
     if (!token && this.auth.devUserId) headers.set("x-dev-user-id", this.auth.devUserId);
 
-    const response = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers,
-      cache: "no-store",
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, {
+        ...init,
+        headers,
+        cache: "no-store",
+      });
+    } catch (cause) {
+      throw new Error(
+        "Não foi possível conectar ao servidor de processamento. Aguarde alguns segundos e tente novamente.",
+        { cause },
+      );
+    }
 
     if (!response.ok) {
       let body: ApiErrorBody | undefined;
@@ -216,24 +237,29 @@ export class ApiClient {
     });
   }
 
-  async completeUpload(projectId: string, videoId: string): Promise<ProcessingJob> {
+  async completeUpload(projectId: string, videoId: string, options: ProcessingOptions = {}): Promise<ProcessingJob> {
     const response = await this.request<ApiJob | { job: ApiJob }>(
       `/v1/projects/${projectId}/videos/${videoId}/complete`,
-      { method: "POST", body: JSON.stringify({ requestedClipCount: 5 }) },
+      { method: "POST", body: JSON.stringify({ requestedClipCount: 5, ...options }) },
     );
     return normalizeJob("job" in response ? response.job : response);
   }
 
-  async createFromUrl(projectId: string, url: string): Promise<{ video: Video; job: ProcessingJob }> {
+  async createFromUrl(projectId: string, url: string, options: ProcessingOptions = {}): Promise<{ video: Video; job: ProcessingJob }> {
     const response = await this.request<{ video: ApiVideo; job: ApiJob }>(`/v1/projects/${projectId}/videos/from-url`, {
       method: "POST",
-      body: JSON.stringify({ url, requestedClipCount: 5 }),
+      body: JSON.stringify({ url, requestedClipCount: 5, ...options }),
     });
     return { video: normalizeVideo(response.video), job: normalizeJob(response.job) };
   }
 
   async getJob(jobId: string): Promise<ProcessingJob> {
     const response = await this.request<ApiJob | { job: ApiJob }>(`/v1/jobs/${jobId}`);
+    return normalizeJob("job" in response ? response.job : response);
+  }
+
+  async cancelJob(jobId: string): Promise<ProcessingJob> {
+    const response = await this.request<ApiJob | { job: ApiJob }>(`/v1/jobs/${jobId}/cancel`, { method: "POST" });
     return normalizeJob("job" in response ? response.job : response);
   }
 

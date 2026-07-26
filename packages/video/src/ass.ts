@@ -43,7 +43,7 @@ const DEFAULTS = {
   primaryColor: "#FFFFFF",
   highlightColor: "#32FF4D",
   outlineColor: "#000000",
-  position: "CENTER" as CaptionPosition,
+  position: "BOTTOM" as CaptionPosition,
   marginV: 270,
   outline: 5,
   shadow: 2,

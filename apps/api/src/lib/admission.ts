@@ -99,7 +99,7 @@ export async function assertJobCapacity(
       429,
     );
   }
-  if (recentVideoJobs >= env.MAX_VIDEO_JOBS_PER_DAY) {
+  if (env.MAX_VIDEO_JOBS_PER_DAY > 0 && recentVideoJobs >= env.MAX_VIDEO_JOBS_PER_DAY) {
     throw new AppError(
       "RATE_LIMITED",
       `At most ${env.MAX_VIDEO_JOBS_PER_DAY} new video jobs are allowed per 24 hours`,

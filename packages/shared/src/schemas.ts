@@ -38,12 +38,20 @@ export const requestVideoUploadSchema = z.object({
 export const completeVideoUploadSchema = z.object({
   etag: z.string().trim().min(1).max(512).optional(),
   requestedClipCount: z.coerce.number().int().min(5).max(10).default(5),
+  outputWidth: z.coerce.number().int().positive().max(3840).optional(),
+  outputHeight: z.coerce.number().int().positive().max(3840).optional(),
+  trimStartSeconds: z.coerce.number().min(0).optional(),
+  trimEndSeconds: z.coerce.number().positive().optional(),
 });
 
 export const ingestVideoFromUrlSchema = z.object({
   url: z.string().url().max(2_048),
   title: z.string().trim().min(1).max(255).optional(),
   requestedClipCount: z.coerce.number().int().min(5).max(10).default(5),
+  outputWidth: z.coerce.number().int().positive().max(3840).optional(),
+  outputHeight: z.coerce.number().int().positive().max(3840).optional(),
+  trimStartSeconds: z.coerce.number().min(0).optional(),
+  trimEndSeconds: z.coerce.number().positive().optional(),
 });
 
 export const hexColorSchema = z
@@ -57,7 +65,7 @@ export const subtitleStyleSchema = z.object({
   highlightColor: hexColorSchema.default("#32FF4D"),
   outlineColor: hexColorSchema.default("#000000"),
   outlineWidth: z.number().int().min(0).max(12).default(4),
-  position: z.enum(["TOP", "CENTER", "BOTTOM"]).default("CENTER"),
+  position: z.enum(["TOP", "CENTER", "BOTTOM"]).default("BOTTOM"),
 });
 export type SubtitleStyle = z.infer<typeof subtitleStyleSchema>;
 

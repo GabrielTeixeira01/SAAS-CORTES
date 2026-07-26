@@ -65,6 +65,36 @@ export function parseFfprobeJson(raw: string): MediaProbe {
   };
 }
 
+const DEFAULT_VERTICAL_WIDTH = 1080;
+const DEFAULT_VERTICAL_HEIGHT = 1920;
+
+export function resolveVerticalOutputDimensions(
+  width: number,
+  height: number,
+): { width: number; height: number } {
+  if (
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0
+  ) {
+    return { width, height };
+  }
+
+  return { width: DEFAULT_VERTICAL_WIDTH, height: DEFAULT_VERTICAL_HEIGHT };
+}
+
+export function resolveRenderFilter(
+  outputWidth: number,
+  outputHeight: number,
+): string {
+  return [
+    `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase`,
+    `crop=${outputWidth}:${outputHeight}`,
+    "setsar=1",
+  ].join(",");
+}
+
 export interface VideoToolsOptions {
   ffmpegPath?: string;
   ffprobePath?: string;
@@ -185,14 +215,14 @@ export class VideoTools {
       throw new Error("Invalid clip timestamps");
     }
 
-    const width = input.width ?? 1080;
-    const height = input.height ?? 1920;
+    const { width, height } = resolveVerticalOutputDimensions(
+      input.width ?? DEFAULT_VERTICAL_WIDTH,
+      input.height ?? DEFAULT_VERTICAL_HEIGHT,
+    );
     const subtitle = escapeFfmpegFilterPath(path.resolve(input.subtitlePath));
     const fontsDirectory = escapeFfmpegFilterPath(path.resolve(this.fontsDirectory));
     const filter = [
-      `scale=${width}:${height}:force_original_aspect_ratio=increase`,
-      `crop=${width}:${height}`,
-      "setsar=1",
+      resolveRenderFilter(width, height),
       `ass=filename=${subtitle}:fontsdir=${fontsDirectory}`,
     ].join(",");
 

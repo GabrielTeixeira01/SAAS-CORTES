@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
-import { ProjectStatus, prisma } from "@clipforge/database";
+import { prisma } from "@clipforge/database";
 import {
   createProjectSchema,
   paginationQuerySchema,
@@ -9,6 +9,7 @@ import {
 import { parseWith, requireCurrentUser } from "../lib/http.js";
 import { findOwnedProject } from "../lib/ownership.js";
 import { presentProject, presentVideo } from "../lib/presenters.js";
+import { storage } from "@clipforge/storage";
 
 export const projectRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/", async (request, reply) => {
@@ -76,15 +77,31 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
     return { project: presentProject(project) };
   });
 
-  // Archive rather than deleting source media and generated clips synchronously.
   fastify.delete("/:projectId", async (request, reply) => {
     const user = requireCurrentUser(request);
     const { projectId } = parseWith(projectParamsSchema, request.params);
     await findOwnedProject(user.id, projectId);
-    await prisma.project.update({
+    const project = await prisma.project.findUniqueOrThrow({
       where: { id: projectId },
-      data: { status: ProjectStatus.ARCHIVED, archivedAt: new Date() },
+      select: {
+        videos: {
+          select: {
+            sourceStorageKey: true,
+            transcriptStorageKey: true,
+            clips: {
+              select: { outputStorageKey: true, subtitleStorageKey: true, thumbnailStorageKey: true },
+            },
+          },
+        },
+      },
     });
+    const keys = project.videos.flatMap((video) => [
+      video.sourceStorageKey,
+      video.transcriptStorageKey,
+      ...video.clips.flatMap((clip) => [clip.outputStorageKey, clip.subtitleStorageKey, clip.thumbnailStorageKey]),
+    ].filter((key): key is string => Boolean(key)));
+    await Promise.allSettled(keys.map((key) => storage.deleteObject(key)));
+    await prisma.project.delete({ where: { id: projectId } });
     return reply.code(204).send();
   });
 };

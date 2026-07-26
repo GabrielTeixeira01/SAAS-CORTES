@@ -248,7 +248,7 @@ model Clip {
   captionPrimaryColor   String          @default("#FFFFFF") @map("caption_primary_color") @db.Char(7)
   captionHighlightColor String          @default("#32FF4D") @map("caption_highlight_color") @db.Char(7)
   captionOutlineColor   String          @default("#000000") @map("caption_outline_color") @db.Char(7)
-  captionPosition       CaptionPosition @default(CENTER) @map("caption_position")
+  captionPosition       CaptionPosition @default(BOTTOM) @map("caption_position")
   renderSettings        Json?           @map("render_settings") @db.JsonB
   failureCode           String?         @map("failure_code") @db.VarChar(80)
   failureMessage        String?         @map("failure_message") @db.Text

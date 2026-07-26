@@ -4,28 +4,33 @@ $nativeRoot = "C:\tmp\clipforge-native"
 $postgresData = Join-Path $nativeRoot "postgres-data"
 $redisData = Join-Path $nativeRoot "redis"
 $minioData = Join-Path $nativeRoot "minio-data"
-$redisPort = 6380
 $wingetPackages = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
 
 New-Item -ItemType Directory -Force -Path $nativeRoot, $redisData, $minioData | Out-Null
 
-function Find-NativeExecutable([string] $name) {
+function Find-WingetExecutable([string] $name) {
+  $wingetMatches = Get-ChildItem -LiteralPath $wingetPackages -Recurse -File -Filter $name -ErrorAction SilentlyContinue
+  $preferredMatch = $wingetMatches |
+    Sort-Object @{ Expression = { if ($_.FullName -like "*redis-windows-fork*") { 0 } else { 1 } } } |
+    Select-Object -First 1
+  if ($preferredMatch) { return $preferredMatch.FullName }
+
+  $knownPaths = @(
+    (Join-Path $env:ProgramFiles "Redis\$name"),
+    (Join-Path $env:ProgramFiles "MinIO\$name")
+  )
+  foreach ($knownPath in $knownPaths) {
+    if (Test-Path -LiteralPath $knownPath) { return $knownPath }
+  }
+
   $command = Get-Command $name -ErrorAction SilentlyContinue
   if ($command) { return $command.Source }
-
-  $match = Get-ChildItem -LiteralPath $wingetPackages -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if ($match) { return $match.FullName }
-
-  $programFilesMatch = Get-ChildItem -LiteralPath $env:ProgramFiles -Recurse -File -Filter $name -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if ($programFilesMatch) { return $programFilesMatch.FullName }
-
-  throw "$name não foi encontrado no PATH, em Program Files ou nos pacotes instalados pelo winget."
+  throw "$name não foi encontrado nos pacotes instalados pelo winget ou em Program Files."
 }
 
-$redisExe = Find-NativeExecutable "redis-server.exe"
-$minioExe = Find-NativeExecutable "minio.exe"
+$redisExe = Find-WingetExecutable "redis-server.exe"
+$redisCliExe = Join-Path (Split-Path -Parent $redisExe) "redis-cli.exe"
+$minioExe = Find-WingetExecutable "minio.exe"
 $postgresRoot = Get-ChildItem -LiteralPath "C:\Program Files\PostgreSQL" -Directory |
   Sort-Object Name -Descending | Select-Object -First 1
 if (-not $postgresRoot) { throw "PostgreSQL não foi encontrado em C:\Program Files\PostgreSQL." }
@@ -47,9 +52,22 @@ if ($LASTEXITCODE -ne 0) {
   & $pgCtlExe -D $postgresData -o "-p 5432 -h 127.0.0.1" -l (Join-Path $nativeRoot "postgres.log") start
 }
 
-if (-not (Get-NetTCPConnection -State Listen -LocalPort $redisPort -ErrorAction SilentlyContinue)) {
+$runningRedis = Get-Process -Name "redis-server" -ErrorAction SilentlyContinue
+if ($runningRedis -and (Test-Path -LiteralPath $redisCliExe)) {
+  $redisVersionLine = & $redisCliExe -h 127.0.0.1 -p 6379 info server 2>$null |
+    Where-Object { $_ -match '^redis_version:' } |
+    Select-Object -First 1
+  $redisMajorVersion = if ($redisVersionLine -match '^redis_version:(\d+)') { [int] $Matches[1] } else { 0 }
+  if ($redisMajorVersion -lt 6) {
+    & $redisCliExe -h 127.0.0.1 -p 6379 shutdown 2>$null
+    Start-Sleep -Milliseconds 700
+    $runningRedis = Get-Process -Name "redis-server" -ErrorAction SilentlyContinue
+  }
+}
+
+if (-not $runningRedis) {
   Start-Process -FilePath $redisExe `
-    -ArgumentList "--bind", "127.0.0.1", "--port", $redisPort, "--protected-mode", "yes", "--dir", $redisData, "--dbfilename", "dump.rdb" `
+    -ArgumentList "--bind", "127.0.0.1", "--port", "6379", "--protected-mode", "yes", "--dir", $redisData, "--dbfilename", "dump.rdb" `
     -WorkingDirectory $redisData -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $redisData "redis.out.log") `
     -RedirectStandardError (Join-Path $redisData "redis.err.log")
@@ -68,12 +86,12 @@ if (-not (Get-Process -Name "minio" -ErrorAction SilentlyContinue)) {
 Start-Sleep -Seconds 2
 $env:PGPASSWORD = "clipforge"
 $databaseExists = & $psqlExe -h 127.0.0.1 -p 5432 -U clipforge -d postgres -w -Atc "select 1 from pg_database where datname = 'clipforge'" 2>$null
-if ($databaseExists -ne "1") {
+if ($databaseExists.Trim() -ne "1") {
   & $createdbExe -h 127.0.0.1 -p 5432 -U clipforge clipforge -w 2>$null
 }
 Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 
 Write-Output "PostgreSQL: 127.0.0.1:5432"
-Write-Output "Redis:      127.0.0.1:$redisPort"
+Write-Output "Redis:      127.0.0.1:6379"
 Write-Output "MinIO API:  http://127.0.0.1:9000"
 Write-Output "MinIO UI:   http://127.0.0.1:9001"

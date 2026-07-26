@@ -361,8 +361,14 @@ async function prepareClips(input: {
   );
   return await prisma.$transaction(
     moments.map((moment, index) => {
-      const startMs = milliseconds(moment.startTimestamp);
-      const endMs = milliseconds(moment.endTimestamp);
+      const trimStart = input.data.trimStartSeconds ?? 0;
+      const trimEnd = Math.min(input.data.trimEndSeconds ?? input.durationSeconds, input.durationSeconds);
+      const startSeconds = Math.min(Math.max(trimStart, moment.startTimestamp), trimEnd - 10);
+      const endSeconds = Math.max(startSeconds + 10, Math.min(trimEnd, moment.endTimestamp));
+      const startMs = milliseconds(startSeconds);
+      const endMs = milliseconds(endSeconds);
+      const outputWidth = input.data.outputWidth ?? input.dependencies.env.OUTPUT_WIDTH;
+      const outputHeight = input.data.outputHeight ?? input.dependencies.env.OUTPUT_HEIGHT;
       return prisma.clip.upsert({
         where: {
           processingJobId_ordinal: {
@@ -384,8 +390,9 @@ async function prepareClips(input: {
           justification: moment.justification,
           status: "QUEUED",
           cropMode: "CENTER",
-          outputWidth: input.dependencies.env.OUTPUT_WIDTH,
-          outputHeight: input.dependencies.env.OUTPUT_HEIGHT,
+          captionPosition: "BOTTOM",
+          outputWidth,
+          outputHeight,
         },
         update: {
           ...(moment.title ? { title: moment.title } : {}),
@@ -397,11 +404,14 @@ async function prepareClips(input: {
           justification: moment.justification,
           status: "QUEUED",
           cropMode: "CENTER",
+          captionPosition: "BOTTOM",
           outputStorageKey: null,
           subtitleStorageKey: null,
           outputSizeBytes: null,
           failureCode: null,
           failureMessage: null,
+          outputWidth,
+          outputHeight,
         },
       });
     }),

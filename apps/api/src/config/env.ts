@@ -28,7 +28,7 @@ const envSchema = z
     DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
     RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
     MAX_ACTIVE_JOBS_PER_USER: z.coerce.number().int().min(1).max(20).default(2),
-    MAX_VIDEO_JOBS_PER_DAY: z.coerce.number().int().min(1).max(1_000).default(10),
+    MAX_VIDEO_JOBS_PER_DAY: z.coerce.number().int().min(0).max(1_000_000).default(0),
     ACTIVE_JOB_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
     MAX_PENDING_UPLOADS_PER_USER: z.coerce.number().int().min(1).max(20).default(3),
     PENDING_UPLOAD_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),

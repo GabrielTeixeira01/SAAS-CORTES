@@ -2,12 +2,11 @@
 
 import {
   ArrowRight,
-  BarChart3,
   Bot,
-  Check,
-  Clapperboard,
+  CalendarDays,
   Clock,
   CloudUpload,
+  Coins,
   Download,
   FileVideo2,
   Film,
@@ -15,22 +14,17 @@ import {
   FolderOpen,
   Gauge,
   Globe,
-  LayoutGrid,
+  House,
   Link2,
   LoaderCircle,
   LockKeyhole,
   Plus,
   Scissors,
-  Settings,
   Sliders,
-  Sparkles,
-  Subtitles,
   Trash2,
-  Type,
   X,
   Zap,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient } from "@/lib/api";
@@ -38,12 +32,20 @@ import { formatBytes, isJobComplete, isJobFailed } from "@/lib/format";
 import type { Clip, ProcessingJob, Project, Video } from "@/lib/types";
 import { BillingPanel } from "./billing-panel";
 import { ClipCard } from "./clip-card";
+import { GenerationDemo } from "./generation-demo";
 import { ProcessingStatus } from "./processing-status";
 import { AccountControl, useSessionAuth } from "./providers";
 import { VideoTimeline } from "./video-timeline";
 
 type InputMode = "file" | "url";
-type MainTab = "create" | "projects";
+type MainTab = "home" | "create" | "projects";
+
+const aspectOptions = [
+  { value: "9:16", label: "Vertical", hint: "Reels e Shorts" },
+  { value: "1:1", label: "Quadrado", hint: "Feed social" },
+  { value: "16:9", label: "Horizontal", hint: "YouTube" },
+  { value: "4:5", label: "Retrato", hint: "Feed Instagram" },
+] as const;
 
 const acceptedTypes = ["video/mp4", "video/quicktime", "video/webm", "video/x-matroska"];
 const maxBytes = 5 * 1024 * 1024 * 1024;
@@ -116,13 +118,44 @@ function getRemoteVideoPreview(value: string): SelectedVideoPreviewData | undefi
     return undefined;
   }
 }
-
 function rememberSession(session: ActiveSession) {
   window.localStorage.setItem(activeSessionKey, JSON.stringify(session));
 }
 
 function forgetSession() {
   window.localStorage.removeItem(activeSessionKey);
+}
+
+function formatSecondsToTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+}
+
+function LoadingState({
+  title,
+  description,
+  compact = false,
+}: {
+  title: string;
+  description: string;
+  compact?: boolean;
+}) {
+  return (
+    <div className={`app-loading-state ${compact ? "app-loading-state-compact" : ""}`} role="status" aria-live="polite">
+      <div className="app-loading-mark" aria-hidden="true">
+        <span className="app-loading-ring app-loading-ring-outer" />
+        <span className="app-loading-ring app-loading-ring-inner" />
+        <span className="app-loading-logo" />
+      </div>
+      <div className="app-loading-copy">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </div>
+      <span className="app-loading-progress" aria-hidden="true"><i /></span>
+    </div>
+  );
 }
 
 export function Dashboard() {
@@ -136,17 +169,19 @@ export function Dashboard() {
   const restoredSessionRef = useRef(false);
 
   // Tab & Preset States
-  const [activeTab, setActiveTab] = useState<MainTab>("create");
+  const [activeTab, setActiveTab] = useState<MainTab>("home");
   const [mode, setMode] = useState<InputMode>("url");
   const [sourceUrlInput, setSourceUrlInput] = useState("");
   const [file, setFile] = useState<File>();
   const [filePreviewUrl, setFilePreviewUrl] = useState<string>();
   const [dragging, setDragging] = useState(false);
+  const [generationOptionsOpen, setGenerationOptionsOpen] = useState(false);
+  const [pendingMode, setPendingMode] = useState<InputMode>();
 
   // Preset controls for the ClipForge creation flow
   const [targetAspect, setTargetAspect] = useState("9:16");
-  const [targetDuration, setTargetDuration] = useState("auto");
-  const [audioLang, setAudioLang] = useState("pt");
+  const [trimStartSeconds, setTrimStartSeconds] = useState(0);
+  const [trimEndSeconds, setTrimEndSeconds] = useState(895);
 
   // Project & Job States
   const [project, setProject] = useState<Project>();
@@ -163,6 +198,9 @@ export function Dashboard() {
 
   // Projects Library State
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
+  const [projectThumbnails, setProjectThumbnails] = useState<Record<string, string>>({});
+  const [projectThumbnailKinds, setProjectThumbnailKinds] = useState<Record<string, "image" | "video">>({});
+  const [projectDurations, setProjectDurations] = useState<Record<string, number>>({});
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -172,6 +210,14 @@ export function Dashboard() {
     return savedProjects.filter((p) => p.name.toLowerCase().includes(term));
   }, [savedProjects, searchQuery]);
   const remoteVideoPreview = useMemo(() => getRemoteVideoPreview(sourceUrlInput), [sourceUrlInput]);
+  const processingPreview = useMemo(() => {
+    if (filePreviewUrl) return { kind: "video" as const, source: filePreviewUrl };
+    if (remoteVideoPreview?.source && remoteVideoPreview.kind !== "placeholder") {
+      return { kind: remoteVideoPreview.kind, source: remoteVideoPreview.source } as const;
+    }
+    return undefined;
+  }, [filePreviewUrl, remoteVideoPreview]);
+  const maxTrimLimit = Math.max(10, Math.round((video?.durationMs ?? durationMs) / 1_000) || 895);
 
   const jobId = job?.id;
   const jobStatus = job?.status;
@@ -208,6 +254,39 @@ export function Dashboard() {
   }, [activeTab, auth.authenticated, loadProjectsLibrary]);
 
   useEffect(() => {
+    let active = true;
+    void Promise.all(savedProjects.slice(0, 12).map(async (savedProject) => {
+      try {
+        const detail = await api.getProject(savedProject.id);
+        const firstVideo = detail.videos[0];
+        if (!firstVideo) return;
+        if (firstVideo.durationMs && active) {
+          setProjectDurations((current) => ({ ...current, [savedProject.id]: firstVideo.durationMs ?? 0 }));
+        }
+        const remotePreview = firstVideo.sourceUrl ? getRemoteVideoPreview(firstVideo.sourceUrl) : undefined;
+        if (remotePreview?.kind === "image" && remotePreview.source) {
+          const thumbnail = remotePreview.source;
+          if (!active) return;
+          setProjectThumbnails((current) => ({ ...current, [savedProject.id]: thumbnail }));
+          setProjectThumbnailKinds((current) => ({ ...current, [savedProject.id]: "image" }));
+          return;
+        }
+
+        const thumbnail = remotePreview?.kind === "video" && remotePreview.source
+          ? remotePreview.source
+          : await api.getSourceUrl(firstVideo.id);
+        if (thumbnail && active) {
+          setProjectThumbnails((current) => ({ ...current, [savedProject.id]: thumbnail }));
+          setProjectThumbnailKinds((current) => ({ ...current, [savedProject.id]: "video" }));
+        }
+      } catch {
+        // A project may not have a downloadable source yet; keep its visual fallback.
+      }
+    }));
+    return () => { active = false; };
+  }, [api, savedProjects]);
+
+  useEffect(() => {
     if (!auth.ready || restoredSessionRef.current) return;
     if (auth.clerkEnabled && !auth.authenticated) {
       queueMicrotask(() => setRestoring(false));
@@ -239,6 +318,7 @@ export function Dashboard() {
         setProject(projectResult.project);
         setVideo(restoredVideo);
         setJob(restoredJob);
+        setActiveTab("create");
       })
       .catch((restoreError) => {
         forgetSession();
@@ -332,6 +412,27 @@ export function Dashboard() {
     return api.createProject(name.trim() || "Vídeo sem título");
   }
 
+  function processingOptions() {
+    const dimensions = { "9:16": [1080, 1920], "1:1": [1080, 1080], "16:9": [1920, 1080], "4:5": [1080, 1350] } as const;
+    const [outputWidth, outputHeight] = dimensions[targetAspect as keyof typeof dimensions] ?? dimensions["9:16"];
+    return { outputWidth, outputHeight, trimStartSeconds, trimEndSeconds };
+  }
+
+  function requestGeneration(nextMode: InputMode) {
+    if (nextMode === "file" && !file) return;
+    if (nextMode === "url" && !sourceUrlInput.trim()) return;
+    setPendingMode(nextMode);
+    setGenerationOptionsOpen(true);
+  }
+
+  async function confirmGeneration() {
+    const selectedMode = pendingMode;
+    setGenerationOptionsOpen(false);
+    setPendingMode(undefined);
+    if (selectedMode === "file") await processFile();
+    if (selectedMode === "url") await processUrl();
+  }
+
   async function processFile() {
     if (!file) return;
     setBusy(true);
@@ -343,7 +444,7 @@ export function Dashboard() {
       setVideo(ticket.video);
       setUploadProgress(0);
       await api.uploadFile(ticket, file, setUploadProgress);
-      const nextJob = await api.completeUpload(nextProject.id, ticket.video.id);
+      const nextJob = await api.completeUpload(nextProject.id, ticket.video.id, processingOptions());
       setJob(nextJob);
       rememberSession({ projectId: nextProject.id, videoId: ticket.video.id, jobId: nextJob.id });
       setUploadProgress(undefined);
@@ -372,7 +473,7 @@ export function Dashboard() {
       const sourceName = parsedUrl.hostname.replace(/^www\./, "");
       const nextProject = await createProject(`Vídeo de ${sourceName}`);
       setProject(nextProject);
-      const result = await api.createFromUrl(nextProject.id, sourceUrlInput);
+      const result = await api.createFromUrl(nextProject.id, sourceUrlInput, processingOptions());
       setVideo(result.video);
       setJob(result.job);
       rememberSession({ projectId: nextProject.id, videoId: result.video.id, jobId: result.job.id });
@@ -434,9 +535,37 @@ export function Dashboard() {
     clearSelectedFile();
     setSourceUrlInput("");
     setUploadProgress(undefined);
+    setGenerationOptionsOpen(false);
+    setPendingMode(undefined);
     setError(undefined);
     setMode("url");
     setActiveTab("create");
+  }
+
+  function openHome() {
+    setActiveTab("home");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function openGenerator() {
+    if (ready) {
+      startNewProject();
+      return;
+    }
+    setActiveTab("create");
+    window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+  }
+
+  async function cancelProcessing() {
+    if (job?.id) {
+      try {
+        await api.cancelJob(job.id);
+      } catch (cancelError) {
+        setError(cancelError instanceof Error ? cancelError.message : "Não foi possível cancelar o processamento.");
+        return;
+      }
+    }
+    startNewProject();
   }
 
   function focusCreateMode(nextMode: InputMode, aspect?: string) {
@@ -453,15 +582,19 @@ export function Dashboard() {
     return (
       <main>
         <header className="topbar">
-          <span className="brand"><span className="brand-mark"><Clapperboard size={19} /></span><span>ClipForge</span><small>AI</small></span>
+          <span className="brand">
+            <span className="brand-mark brand-logo-crop">
+              <img src="/clipsforge-logo-gold.png" alt="" />
+            </span>
+            <span>ClipForge</span><small>AI</small>
+          </span>
           <span />
           <AccountControl />
         </header>
-        <div className="restore-shell" role="status">
-          <LoaderCircle className="spin" />
-          <strong>Restaurando seu processamento…</strong>
-          <span>Buscando o status mais recente salvo na API.</span>
-        </div>
+        <LoadingState
+          title="Preparando seu espaço de criação"
+          description="Sincronizando projetos e processamentos recentes…"
+        />
       </main>
     );
   }
@@ -469,15 +602,21 @@ export function Dashboard() {
   return (
     <div className="app-shell">
       <aside className="app-sidebar">
-        <div className="sidebar-brand" title="ClipForge AI Studio">
-          <span className="logo-mark"><Clapperboard size={20} /></span>
+        <button className="sidebar-brand" type="button" title="Voltar ao início" aria-label="Voltar ao início" onClick={openHome}>
+          <span className="logo-mark brand-logo-crop">
+            <img src="/clipsforge-logo-gold.png" alt="Logo ClipForge" />
+          </span>
           <span className="sidebar-brand-copy">
             <strong>ClipForge</strong>
             <small>AI VIDEO STUDIO</small>
           </span>
+        </button>
+
+        <div className="side-bottom">
+          <AccountControl />
         </div>
 
-        <button className="sidebar-create-button" type="button" onClick={startNewProject}>
+        <button className={`sidebar-create-button ${activeTab === "create" ? "active" : ""}`} type="button" title="Criar novo vídeo" onClick={startNewProject}>
           <Plus size={17} />
           Criar novo vídeo
         </button>
@@ -486,12 +625,12 @@ export function Dashboard() {
         <nav className="side-nav" aria-label="Navegação principal">
           <button
             type="button"
-            className={activeTab === "create" ? "active" : ""}
-            onClick={startNewProject}
-            title="Novo projeto"
+            className={activeTab === "home" ? "active" : ""}
+            onClick={openHome}
+            title="Início"
           >
-            <LayoutGrid size={20} />
-            <span>Visão geral</span>
+            <House size={20} />
+            <span>Início</span>
           </button>
           <button
             type="button"
@@ -505,53 +644,33 @@ export function Dashboard() {
             <Film size={20} />
             <span>Meus projetos</span>
           </button>
-          <button type="button" title="Modelos de Legenda" onClick={() => setActiveTab("create")}>
-            <Type size={20} />
-            <span>Estilos de legenda</span>
-            <small>Em breve</small>
-          </button>
-          <button type="button" title="Análises" onClick={() => setBillingOpen(true)}>
-            <BarChart3 size={20} />
-            <span>Desempenho</span>
-          </button>
         </nav>
-
-        <div className="sidebar-usage">
-          <span className="sidebar-usage-icon"><Sparkles size={15} /></span>
-          <div>
-            <strong>30 min disponíveis</strong>
-            <span>Plano gratuito</span>
-          </div>
-          <div className="sidebar-usage-track"><span style={{ width: "22%" }} /></div>
-          <button type="button" onClick={() => setBillingOpen(true)}>Ver planos</button>
-        </div>
-
-        <nav className="side-nav side-bottom-nav" aria-label="Conta">
-          <button type="button" title="Configurações" onClick={() => setBillingOpen(true)}>
-            <Settings size={20} />
-            <span>Configurações</span>
-          </button>
-        </nav>
-        <div className="side-bottom">
-          <div className="avatar" title="Minha conta">CF</div>
-          <div className="sidebar-account-copy">
-            <strong>Creator local</strong>
-            <span>Workspace pessoal</span>
-          </div>
-          <AccountControl />
-        </div>
+        <button className="sidebar-upgrade-button" type="button" title="Adquirir mais créditos" onClick={() => setBillingOpen(true)}>
+          <Coins size={17} />
+          <span>Adquirir mais créditos</span>
+        </button>
       </aside>
 
       {/* Main Content Area */}
-      <main className="app-main">
+      <main className={`app-main ${activeTab === "home" ? "landing-main" : ""}`}>
+        <nav className="mobile-app-nav" aria-label="Navegação principal no celular">
+          <button className={activeTab === "home" ? "active" : ""} type="button" onClick={openHome}><House size={18} /><span>Início</span></button>
+          <button className={activeTab === "create" ? "active" : ""} type="button" onClick={startNewProject}><Plus size={18} /><span>Gerar</span></button>
+          <button className={activeTab === "projects" ? "active" : ""} type="button" onClick={() => { setActiveTab("projects"); void loadProjectsLibrary(); }}><Film size={18} /><span>Projetos</span></button>
+          <button type="button" onClick={() => setBillingOpen(true)}><Coins size={18} /><span>Créditos</span></button>
+        </nav>
+        <div className="opus-planbar">
+          <span className="opus-planbar-copy"><i /> Plano <strong>Grátis</strong><small>Marca d&apos;água e recursos limitados</small></span>
+          <div className="opus-credit-actions"><strong><Zap size={14} /> 47</strong><button type="button" onClick={() => setBillingOpen(true)}>Adicionar mais créditos</button></div>
+        </div>
         <div className="topline">
           <div>
             <div className="crumb">
-              ClipForge Studio <span>/ {project ? project.name : activeTab === "projects" ? "Projetos" : "Criar"}</span>
+              ClipForge Studio <span>/ {project ? project.name : activeTab === "projects" ? "Projetos" : activeTab === "home" ? "Início" : "Gerar vídeo"}</span>
             </div>
             <div className="page-title-group">
-              <h2>{ready ? project?.name ?? "Resultado do corte" : activeTab === "projects" ? "Seus projetos" : "Olá, creator"}</h2>
-              <p>{ready ? "Revise, edite e exporte os melhores momentos encontrados pela IA." : activeTab === "projects" ? "Continue de onde parou ou encontre uma criação anterior." : "Seu próximo lote de cortes pode começar agora."}</p>
+              <h2>{ready ? project?.name ?? "Resultado do corte" : activeTab === "projects" ? "Seus projetos" : activeTab === "home" ? "ClipForge" : "Gerar novos clipes"}</h2>
+              <p>{ready ? "Revise, edite e exporte os melhores momentos encontrados pela IA." : activeTab === "projects" ? "Continue de onde parou ou encontre uma criação anterior." : activeTab === "home" ? "Transforme vídeos longos em conteúdo pronto para publicar." : "Envie seu vídeo ou cole um link para começar."}</p>
             </div>
           </div>
 
@@ -566,15 +685,11 @@ export function Dashboard() {
               <button className="button button-primary" type="button" onClick={startNewProject}>
                 <Plus size={15} /> Novo projeto
               </button>
-            ) : (
-              <button className="button button-secondary" type="button" onClick={() => setBillingOpen(true)}>
-                <Sparkles size={15} /> Conhecer planos
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
 
-        {ready ? <div className="stats-strip">
+        {ready && activeTab === "create" ? <div className="stats-strip">
           <div className="stat-box">
             <span className="stat-icon"><Scissors size={17} /></span>
             <div className="stat-box-label">Clipes neste projeto</div>
@@ -627,11 +742,30 @@ export function Dashboard() {
               </div>
             </div>
 
-            {loadingProjects ? (
-              <div className="restore-shell" style={{ minHeight: "250px" }}>
-                <LoaderCircle className="spin" />
-                <span>Carregando sua biblioteca de vídeos…</span>
+            {processing ? (
+              <div className="projects-processing-card" aria-live="polite">
+                <div className="projects-processing-copy">
+                  <span className="composer-processing-label">
+                    <LoaderCircle className="spin" size={14} /> Ainda gerando vídeo
+                  </span>
+                  <strong>{project?.name ?? "Seu vídeo está em processamento"}</strong>
+                  <p>Você pode navegar pelos projetos enquanto a ClipForge termina os cortes.</p>
+                </div>
+                <div className="projects-processing-progress">
+                  <ProcessingStatus job={job} uploadProgress={uploadProgress} preview={processingPreview} />
+                </div>
+                <button className="button button-secondary button-small" type="button" onClick={() => setActiveTab("create")}>
+                  Ver geração
+                </button>
               </div>
+            ) : null}
+
+            {loadingProjects ? (
+              <LoadingState
+                compact
+                title="Organizando sua biblioteca"
+                description="Carregando vídeos, capas e projetos salvos…"
+              />
             ) : filteredProjects.length === 0 ? (
               <div className="feature-card" style={{ textAlign: "center", padding: "48px 24px" }}>
                 <Folder size={36} style={{ color: "var(--muted)", margin: "0 auto 12px" }} />
@@ -644,11 +778,49 @@ export function Dashboard() {
             ) : (
               <div className="projects-grid">
                 {filteredProjects.map((p) => (
-                  <div key={p.id} className="project-folder-card" onClick={() => void openSavedProject(p)}>
-                    <div className="project-folder-top">
-                      <span className="project-folder-icon" style={{ background: "rgba(56, 189, 248, 0.1)", color: "#38bdf8" }}>
-                        <Film size={20} />
+                  <article
+                    key={p.id}
+                    className="saved-video-card"
+                    tabIndex={0}
+                    onClick={() => void openSavedProject(p)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") void openSavedProject(p);
+                    }}
+                  >
+                    <div className="saved-video-portrait">
+                      {projectThumbnails[p.id] && projectThumbnailKinds[p.id] === "image" ? (
+                        <div
+                          className="project-thumb-img"
+                          role="img"
+                          aria-label={`Miniatura de ${p.name}`}
+                          style={{ backgroundImage: `url("${projectThumbnails[p.id]}")` }}
+                        />
+                      ) : projectThumbnails[p.id] ? (
+                        <video
+                          className="project-thumb-video"
+                          src={projectThumbnails[p.id]}
+                          muted
+                          playsInline
+                          preload="auto"
+                          aria-label={`Miniatura de ${p.name}`}
+                          onLoadedMetadata={(event) => {
+                            const preview = event.currentTarget;
+                            if (Number.isFinite(preview.duration) && preview.duration > 1) {
+                              preview.currentTime = Math.min(1, preview.duration / 4);
+                            }
+                          }}
+                        />
+                      ) : (
+                        <span className="saved-video-placeholder"><Film size={30} /></span>
+                      )}
+                      <span className="saved-video-time">
+                        00:00 <strong>{formatSecondsToTime(Math.round((projectDurations[p.id] ?? 0) / 1_000)).replace(/^00:/, "")}</strong>
                       </span>
+                    </div>
+                    <div className="saved-video-actions" aria-label="Ações do vídeo">
+                      <span title="Data do projeto"><CalendarDays size={14} /></span>
+                      <span title="Abrir clipes"><Scissors size={14} /></span>
+                      <span title="Abrir para baixar"><Download size={14} /></span>
                       <button
                         className="delete-project-btn"
                         title="Excluir projeto"
@@ -658,42 +830,47 @@ export function Dashboard() {
                         <Trash2 size={16} />
                       </button>
                     </div>
-                    <div>
-                      <h3>{p.name}</h3>
-                      <span className="project-folder-date">
-                        {p.createdAt ? new Date(p.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" }) : "Recentemente"}
-                      </span>
-                    </div>
-                    <div className="project-folder-bottom">
-                      <span className="project-folder-count">
-                        <Sparkles size={14} color="#38bdf8" /> {p._count?.clips ?? 5} clipes prontos
-                      </span>
-                      <span className="muted-copy" style={{ color: "#38bdf8", fontWeight: 700, fontSize: "12px" }}>
-                        Abrir →
-                      </span>
-                    </div>
-                  </div>
+                    <h3>{p.name}</h3>
+                    <p>
+                      {p._count?.clips ?? 0} clipes · {p.createdAt ? new Date(p.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }) : "Recente"}
+                    </p>
+                  </article>
                 ))}
               </div>
             )}
           </section>
-        ) : !ready ? (
-          <div className="landing-shell" id="top">
-            <section className="hero-copy">
-              <span className="announcement"><Sparkles size={14} /> Criação de vídeo com IA, sem complicação</span>
-              <h1>Um vídeo longo. <em>Vários cortes prontos.</em></h1>
+        ) : activeTab === "home" || !ready ? (
+          <div className={`landing-shell ${activeTab === "home" ? "home-screen" : "generation-screen"} ${processing ? "processing-active" : ""}`} id="top">
+            <section className="hero-copy landing-hero home-only">
+              <span className="landing-hero-eyebrow">FERRAMENTA DE RECORTE DE VÍDEO COM IA</span>
+              <h1>1 vídeo longo, 5 clipes prontos.</h1>
               <p>
-                Envie seu conteúdo e deixe a ClipForge encontrar os melhores momentos,
-                reenquadrar, legendar e preparar tudo para publicar.
+                A ClipForge transforma vídeos longos nos melhores cortes verticais, com
+                legendas, reenquadramento e potencial viral — prontos para publicar.
               </p>
-              <div className="hero-proof">
-                <span><Check size={15} /> Score de potencial viral</span>
-                <span><Check size={15} /> Legendas palavra por palavra</span>
-                <span><Check size={15} /> Shorts, Reels e TikTok</span>
-              </div>
             </section>
 
-            <section className="upload-card" id="novo-video">
+            <div className="home-only home-demo-stage">
+              <GenerationDemo />
+            </div>
+
+            <section className="home-generation-cta home-only">
+              <div>
+                <span>PRONTO PARA COMEÇAR?</span>
+                <h2>Transforme seu próximo vídeo em clipes.</h2>
+              </div>
+              <button className="button button-primary button-large" type="button" onClick={openGenerator}>
+                <Zap size={18} fill="currentColor" /> Gerar meus clipes <ArrowRight size={18} />
+              </button>
+            </section>
+
+            <section className="generation-screen-heading generation-only">
+              <span className="eyebrow">GERAÇÃO DE CLIPES COM IA</span>
+              <h1>Transforme um vídeo longo em conteúdo pronto.</h1>
+              <p>Envie um arquivo ou cole o link do vídeo. A IA encontra, recorta e prepara os melhores momentos.</p>
+            </section>
+
+            <section className={`upload-card generation-only ${processing ? "upload-card-processing" : ""}`} id="novo-video">
               <div className="card-topline">
                 <div>
                   <span className="eyebrow">Comece em poucos cliques</span>
@@ -716,6 +893,12 @@ export function Dashboard() {
                           placeholder="Cole um link do YouTube, Google Drive, Vimeo..."
                           value={sourceUrlInput}
                           onChange={(event) => setSourceUrlInput(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              if (sourceUrlInput && !busy && auth.authenticated) requestGeneration("url");
+                            }
+                          }}
                         />
                       </span>
                     </label>
@@ -743,8 +926,8 @@ export function Dashboard() {
                       </button>
                     </div>
                     <p className="source-helper">Use um link HTTPS público ou compartilhável.</p>
-                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!sourceUrlInput || busy || !auth.authenticated} onClick={() => void processUrl()}>
-                      {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!sourceUrlInput || busy || processing || !auth.authenticated} onClick={() => requestGeneration("url")}>
+                      {busy || processing ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
                     </button>
                   </>
                 ) : (
@@ -792,47 +975,23 @@ export function Dashboard() {
                       <button className="active" type="button" onClick={() => fileInputRef.current?.click()}><CloudUpload size={15} /> Enviar arquivo</button>
                       <button type="button" onClick={() => focusCreateMode("url")}><Link2 size={15} /> Usar link</button>
                     </div>
-                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!file || busy || !auth.authenticated} onClick={() => void processFile()}>
-                      {busy ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!file || busy || processing || !auth.authenticated} onClick={() => requestGeneration("file")}>
+                      {busy || processing ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
                     </button>
                   </>
                 )}
-              </div>
 
-              <details className="advanced-settings">
-                <summary>
-                  <span><Sliders size={14} /> Configurações do corte</span>
-                  <small>{audioLang.toUpperCase()} · {targetAspect} · duração automática</small>
-                </summary>
-                <div className="preset-grid">
-                  <div className="preset-option">
-                    <label><Globe size={11} style={{ display: "inline", marginRight: "4px" }} /> Idioma do áudio</label>
-                    <select value={audioLang} onChange={(e) => setAudioLang(e.target.value)}>
-                      <option value="pt">Português (Brasil)</option>
-                      <option value="en">Inglês</option>
-                      <option value="es">Espanhol</option>
-                      <option value="auto">Auto-detectar</option>
-                    </select>
+                {processing ? (
+                  <div className="composer-processing" aria-live="polite">
+                    <ProcessingStatus job={job} uploadProgress={uploadProgress} preview={processingPreview} />
+                    <div className="composer-processing-actions">
+                      <button className="button button-secondary button-small" type="button" onClick={() => void cancelProcessing()}>
+                        <X size={14} /> Cancelar e tentar outro vídeo
+                      </button>
+                    </div>
                   </div>
-                  <div className="preset-option">
-                    <label><Film size={11} style={{ display: "inline", marginRight: "4px" }} /> Proporção</label>
-                    <select value={targetAspect} onChange={(e) => setTargetAspect(e.target.value)}>
-                      <option value="9:16">9:16 (Shorts/Reels)</option>
-                      <option value="1:1">1:1 (Quadrado)</option>
-                      <option value="16:9">16:9 (Horizontal)</option>
-                    </select>
-                  </div>
-                  <div className="preset-option">
-                    <label><Clock size={11} style={{ display: "inline", marginRight: "4px" }} /> Duração alvo</label>
-                    <select value={targetDuration} onChange={(e) => setTargetDuration(e.target.value)}>
-                      <option value="auto">Auto (30s - 90s)</option>
-                      <option value="under30">&lt; 30 segundos</option>
-                      <option value="30to60">30s - 60s</option>
-                      <option value="60to90">60s - 90s</option>
-                    </select>
-                  </div>
-                </div>
-              </details>
+                ) : null}
+              </div>
 
               {!auth.authenticated ? (
                 <div className="auth-notice"><LockKeyhole size={15} /> Entre pelo botão no topo para enviar e acompanhar seus vídeos.</div>
@@ -841,30 +1000,60 @@ export function Dashboard() {
               {error ? <div className="error-banner" role="alert"><X size={16} /> {error}</div> : null}
             </section>
 
-            {processing ? (
-              <div className="processing-overlay">
-                <ProcessingStatus job={job} uploadProgress={uploadProgress} />
-              </div>
-            ) : null}
-
             {job && isJobFailed(job.status) ? (
-              <div className="failed-card" role="alert">
+              <div className="failed-card generation-only" role="alert">
                 <X />
                 <div><strong>O processamento não terminou</strong><p>{job.errorMessage ?? "Confira as credenciais dos serviços e tente novamente."}</p></div>
                 <button className="button button-secondary button-small" type="button" onClick={startNewProject}>Tentar outro vídeo</button>
               </div>
             ) : null}
 
-            <section className="how-it-works" id="como-funciona">
-              <div className="section-heading">
-                <span className="eyebrow">Do bruto ao viral</span>
-                <h2>Do upload ao corte em quatro etapas</h2>
+            <section className="how-it-works workflow-section home-only" id="como-funciona">
+              <div className="workflow-heading">
+                <span>COMO FUNCIONA</span>
+                <h2>Do vídeo longo ao clipe pronto para publicar</h2>
+                <p>Três etapas simples. A ClipForge cuida de todo o trabalho pesado.</p>
               </div>
-              <div className="feature-grid">
-                <Feature icon={Subtitles} number="01" title="Transcreve" copy="Whisper cria timestamps precisos palavra por palavra." />
-                <Feature icon={Sparkles} number="02" title="Score Viral" copy="IA analisa ganchos, emoção e calcula a pontuação de viralidade." />
-                <Feature icon={Scissors} number="03" title="Recorta 9:16" copy="FFmpeg enquadra o palestrante perfeitamente no formato vertical." />
-                <Feature icon={Gauge} number="04" title="Legenda Karaokê" copy="Legendas animadas são queimadas e o clipe fica pronto para baixar." />
+
+              <div className="workflow-steps">
+                <article className="workflow-step">
+                  <span className="workflow-step-number">01</span>
+                  <div className="workflow-card">
+                    <div className="workflow-preview workflow-upload-preview">
+                      <img src="/workflow-upload-demo.webp" alt="Demonstração da tela de envio de vídeos da ClipForge" />
+                    </div>
+                    <div className="workflow-card-copy">
+                      <h3>Envie seu vídeo</h3>
+                      <p>Use MP4, MOV, MKV ou WebM de até 5 GB, ou cole um link do YouTube, Google Drive ou Vimeo.</p>
+                    </div>
+                  </div>
+                </article>
+
+                <article className="workflow-step">
+                  <span className="workflow-step-number">02</span>
+                  <div className="workflow-card">
+                    <div className="workflow-preview workflow-results-preview">
+                      <img src="/workflow-ai-demo.webp" alt="Demonstração da IA selecionando os melhores cortes e atribuindo scores" />
+                    </div>
+                    <div className="workflow-card-copy">
+                      <h3>A IA encontra os melhores cortes</h3>
+                      <p>Whisper transcreve palavra por palavra e a IA identifica ganchos, emoção e potencial viral.</p>
+                    </div>
+                  </div>
+                </article>
+
+                <article className="workflow-step">
+                  <span className="workflow-step-number">03</span>
+                  <div className="workflow-card">
+                    <div className="workflow-preview workflow-editor-preview">
+                      <img src="/workflow-editor-demo.webp" alt="Demonstração do editor vertical, controles de legenda e timeline da ClipForge" />
+                    </div>
+                    <div className="workflow-card-copy">
+                      <h3>Revise e exporte</h3>
+                      <p>Ajuste enquadramento e legendas. Exporte em 9:16, pronto para Shorts, Reels e TikTok.</p>
+                    </div>
+                  </div>
+                </article>
               </div>
             </section>
           </div>
@@ -904,9 +1093,70 @@ export function Dashboard() {
         )}
 
         <footer style={{ marginTop: 40 }}>
-          <a className="brand brand-footer" href="#top" onClick={startNewProject}><span className="brand-mark"><Clapperboard size={16} /></span>ClipForge AI</a>
+          <a className="brand brand-footer" href="#top" onClick={(event) => { event.preventDefault(); openHome(); }}>
+            <span className="brand-mark brand-logo-crop"><img src="/clipsforge-logo-gold.png" alt="" /></span>
+            ClipForge AI
+          </a>
           <span>Seus vídeos sempre salvos no seu histórico · Links temporários</span>
         </footer>
+
+        {generationOptionsOpen ? (
+          <div
+            className="generation-options-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setGenerationOptionsOpen(false);
+            }}
+          >
+            <section className="generation-options-dialog" role="dialog" aria-modal="true" aria-labelledby="generation-options-title">
+              <div className="generation-options-heading">
+                <div>
+                  <span className="eyebrow"><Sliders size={12} /> Preparar geração</span>
+                  <h2 id="generation-options-title">Como você quer criar os clipes?</h2>
+                  <p>Defina o formato e o trecho do vídeo que a IA deve analisar.</p>
+                </div>
+                <button type="button" aria-label="Fechar configurações" onClick={() => setGenerationOptionsOpen(false)}><X size={18} /></button>
+              </div>
+
+              <div className="generation-option-section">
+                <div className="generation-option-title"><span>📱</span><div><strong>Escolha a proporção</strong><small>Formato final dos clipes</small></div></div>
+                <div className="generation-aspect-grid">
+                  {aspectOptions.map((option) => (
+                    <button
+                      type="button"
+                      className={targetAspect === option.value ? "active" : ""}
+                      key={option.value}
+                      onClick={() => setTargetAspect(option.value)}
+                    >
+                      <i className={`aspect-shape aspect-${option.value.replace(":", "-")}`} />
+                      <strong>{option.value}</strong>
+                      <span>{option.label}</span>
+                      <small>{option.hint}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="generation-option-section generation-time-section">
+                <div className="generation-option-title"><Clock size={20} /><div><strong>Tempo de processamento <em>Economizador de créditos</em></strong><small>Selecione apenas o trecho que deseja analisar</small></div></div>
+                <div className="generation-time-labels"><span>{formatSecondsToTime(trimStartSeconds)}</span><span>{formatSecondsToTime(trimEndSeconds)}</span></div>
+                <div className="generation-range">
+                  <div className="generation-range-fill" style={{ left: `${(trimStartSeconds / maxTrimLimit) * 100}%`, width: `${((trimEndSeconds - trimStartSeconds) / maxTrimLimit) * 100}%` }} />
+                  <input aria-label="Início do processamento" type="range" min={0} max={maxTrimLimit} value={Math.min(trimStartSeconds, maxTrimLimit - 10)} onChange={(event) => setTrimStartSeconds(Math.min(Number(event.target.value), trimEndSeconds - 10))} />
+                  <input aria-label="Fim do processamento" type="range" min={10} max={maxTrimLimit} value={Math.min(trimEndSeconds, maxTrimLimit)} onChange={(event) => setTrimEndSeconds(Math.max(Number(event.target.value), trimStartSeconds + 10))} />
+                </div>
+                <div className="generation-range-scale"><span>00:00:00</span><span>{formatSecondsToTime(maxTrimLimit)}</span></div>
+              </div>
+
+              <div className="generation-options-actions">
+                <button className="button button-secondary" type="button" onClick={() => setGenerationOptionsOpen(false)}>Voltar</button>
+                <button className="button button-primary" type="button" onClick={() => void confirmGeneration()}>
+                  <Zap size={16} fill="currentColor" /> Gerar vídeo
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : null}
 
         {auth.authenticated ? <BillingPanel api={api} open={billingOpen} onClose={closeBilling} /> : null}
       </main>
@@ -958,16 +1208,5 @@ function SelectedVideoPreview({
         <X size={16} />
       </button>
     </div>
-  );
-}
-
-function Feature({ icon: Icon, number, title, copy }: { icon: LucideIcon; number: string; title: string; copy: string }) {
-  return (
-    <article className="feature-card">
-      <span className="feature-number">{number}</span>
-      <span className="feature-icon"><Icon /></span>
-      <h3>{title}</h3>
-      <p>{copy}</p>
-    </article>
   );
 }
