@@ -20,6 +20,7 @@ import {
   LockKeyhole,
   Plus,
   Scissors,
+  Smartphone,
   Sliders,
   Trash2,
   X,
@@ -646,7 +647,7 @@ export function Dashboard() {
           </button>
         </nav>
         <button className="sidebar-upgrade-button" type="button" title="Adquirir mais créditos" onClick={() => setBillingOpen(true)}>
-          <Coins size={17} />
+          <Coins size={18} strokeWidth={1.8} />
           <span>Adquirir mais créditos</span>
         </button>
       </aside>
@@ -1119,13 +1120,14 @@ export function Dashboard() {
               </div>
 
               <div className="generation-option-section">
-                <div className="generation-option-title"><span>📱</span><div><strong>Escolha a proporção</strong><small>Formato final dos clipes</small></div></div>
+                <div className="generation-option-title"><Smartphone size={22} strokeWidth={1.7} /><div><strong>Escolha a proporção</strong><small>Formato final dos clipes</small></div></div>
                 <div className="generation-aspect-grid">
                   {aspectOptions.map((option) => (
                     <button
                       type="button"
                       className={targetAspect === option.value ? "active" : ""}
                       key={option.value}
+                      aria-pressed={targetAspect === option.value}
                       onClick={() => setTargetAspect(option.value)}
                     >
                       <i className={`aspect-shape aspect-${option.value.replace(":", "-")}`} />

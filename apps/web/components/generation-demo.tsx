@@ -2,7 +2,10 @@
 
 export function GenerationDemo() {
   return (
-    <section className="generation-showcase generation-showcase-compact" aria-label="Demonstração da geração de clipes com IA">
+    <section
+      className="generation-showcase generation-showcase-compact"
+      aria-label="Demonstração da geração de clipes com IA"
+    >
       <div className="generation-demo generation-demo-rendered">
         <video
           autoPlay
@@ -12,7 +15,7 @@ export function GenerationDemo() {
           muted
           playsInline
           preload="auto"
-          src="/generation-demo-animation.mp4?v=dark-showcase-v5"
+          src="/generation-demo-animation.mp4?v=argentina-cortes-v10-sem-legenda"
         />
       </div>
     </section>

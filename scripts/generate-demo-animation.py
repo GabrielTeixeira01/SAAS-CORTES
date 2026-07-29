@@ -15,7 +15,7 @@ RAW_OUTPUT = PUBLIC / ".generation-demo-animation-raw.mp4"
 
 WIDTH = 1280
 HEIGHT = 720
-FPS = 30
+FPS = 60
 DURATION_SECONDS = 8
 
 MAIN_VIDEO = PUBLIC / "generation-demo.mp4"
@@ -31,7 +31,7 @@ def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 
 
 FONT_SMALL = load_font(15, bold=True)
-FONT_SYSTEM_BUTTON = load_font(18, bold=True)
+FONT_SYSTEM_BUTTON = load_font(14, bold=True)
 FONT_BADGE = load_font(13, bold=True)
 
 
@@ -47,14 +47,23 @@ def cover(frame: np.ndarray, width: int, height: int) -> np.ndarray:
     scale = max(width / source_width, height / source_height)
     resized_width = max(width, round(source_width * scale))
     resized_height = max(height, round(source_height * scale))
+    interpolation = cv2.INTER_LANCZOS4 if scale > 1 else cv2.INTER_AREA
     resized = cv2.resize(
         frame,
         (resized_width, resized_height),
-        interpolation=cv2.INTER_AREA,
+        interpolation=interpolation,
     )
     x = (resized_width - width) // 2
     y = (resized_height - height) // 2
-    return resized[y : y + height, x : x + width]
+    cropped = resized[y : y + height, x : x + width]
+    softened = cv2.GaussianBlur(cropped, (0, 0), 0.65)
+    return cv2.addWeighted(cropped, 1.16, softened, -0.16, 0)
+
+
+def remove_burned_captions(frame: np.ndarray) -> np.ndarray:
+    """Crop the broadcast lower third and burned captions from the main demo."""
+    clean_height = max(1, round(frame.shape[0] * 0.72))
+    return frame[:clean_height]
 
 
 def paste_rounded(
@@ -255,6 +264,7 @@ def render() -> None:
             canvas = background()
 
             main_frame = read_looped(captures[0])
+            clean_main_frame = remove_burned_captions(main_frame)
             main_reveal = ease_out_back((time - 0.08) / 0.82)
             main_width = max(1, round(620 * (0.38 + 0.62 * main_reveal)))
             main_height = max(1, round(349 * (0.38 + 0.62 * main_reveal)))
@@ -268,7 +278,7 @@ def render() -> None:
             )
             paste_rounded(
                 canvas,
-                main_frame,
+                clean_main_frame,
                 main_x,
                 main_y,
                 main_width,
@@ -286,30 +296,24 @@ def render() -> None:
             button_reveal = ease_out_back((time - 0.92) / 0.5)
             click_scale = 0.96 if 2.35 <= time <= 2.58 else 1.0
             button_scale = (0.82 + 0.18 * button_reveal) * click_scale
-            button_width = round(420 * button_scale)
-            button_height = round(52 * button_scale)
+            button_width = round(260 * button_scale)
+            button_height = round(54 * button_scale)
             button_x = (WIDTH - button_width) // 2
-            button_y = round(386 + (1 - min(1.0, button_reveal)) * 14 + (52 - button_height) // 2)
+            button_y = round(386 + (1 - min(1.0, button_reveal)) * 14 + (54 - button_height) // 2)
 
             button_layer = canvas.copy()
             if button_reveal > 0:
                 draw_pill(
                     button_layer,
-                    (button_x - 2, button_y + 3, button_x + button_width + 2, button_y + button_height + 7),
-                    (18, 18, 18),
-                    8,
-                )
-                draw_pill(
-                    button_layer,
-                    (button_x - 1, button_y - 1, button_x + button_width + 1, button_y + button_height + 1),
-                    (166, 166, 166),
-                    7,
+                    (button_x - 2, button_y + 5, button_x + button_width + 2, button_y + button_height + 9),
+                    (5, 5, 5),
+                    13,
                 )
                 draw_pill(
                     button_layer,
                     (button_x, button_y, button_x + button_width, button_y + button_height),
-                    (92, 92, 92),
-                    6,
+                    (246, 246, 244),
+                    12,
                 )
 
                 # Lightning icon used by the system's real generation button.
@@ -318,38 +322,38 @@ def render() -> None:
                     [
                         np.array(
                             [
-                                [button_x + 43, button_y + 12],
-                                [button_x + 31, button_y + 29],
-                                [button_x + 41, button_y + 29],
-                                [button_x + 36, button_y + 41],
-                                [button_x + 52, button_y + 23],
-                                [button_x + 43, button_y + 23],
+                                [button_x + 38, button_y + 13],
+                                [button_x + 29, button_y + 28],
+                                [button_x + 37, button_y + 28],
+                                [button_x + 33, button_y + 40],
+                                [button_x + 46, button_y + 23],
+                                [button_x + 38, button_y + 23],
                             ]
                         )
                     ],
-                    (248, 248, 248),
+                    (8, 8, 8),
                 )
                 pil_text(
                     button_layer,
-                    (button_x + button_width // 2, button_y + button_height // 2),
-                    "Obter clipes em 1 clique",
+                    (button_x + button_width // 2 - 2, button_y + button_height // 2),
+                    "Gerar meus clipes",
                     FONT_SYSTEM_BUTTON,
-                    (250, 250, 250),
+                    (15, 15, 15),
                     anchor="mm",
                 )
                 arrow_y = button_y + button_height // 2
-                arrow_start = button_x + button_width - 54
-                arrow_end = button_x + button_width - 33
-                cv2.line(button_layer, (arrow_start, arrow_y), (arrow_end, arrow_y), (250, 250, 250), 2, cv2.LINE_AA)
-                cv2.line(button_layer, (arrow_end - 5, arrow_y - 5), (arrow_end, arrow_y), (250, 250, 250), 2, cv2.LINE_AA)
-                cv2.line(button_layer, (arrow_end - 5, arrow_y + 5), (arrow_end, arrow_y), (250, 250, 250), 2, cv2.LINE_AA)
+                arrow_start = button_x + button_width - 40
+                arrow_end = button_x + button_width - 27
+                cv2.line(button_layer, (arrow_start, arrow_y), (arrow_end, arrow_y), (15, 15, 15), 2, cv2.LINE_AA)
+                cv2.line(button_layer, (arrow_end - 4, arrow_y - 4), (arrow_end, arrow_y), (15, 15, 15), 2, cv2.LINE_AA)
+                cv2.line(button_layer, (arrow_end - 4, arrow_y + 4), (arrow_end, arrow_y), (15, 15, 15), 2, cv2.LINE_AA)
 
                 button_opacity = min(1.0, max(0.0, button_reveal))
                 canvas = cv2.addWeighted(button_layer, button_opacity, canvas, 1 - button_opacity, 0)
 
             if 1.28 <= time <= 2.85:
                 progress = ease_in_out((time - 1.28) / 0.92)
-                cursor_x = round(1110 + (button_x + button_width - 33 - 1110) * progress)
+                cursor_x = round(1110 + (button_x + button_width - 27 - 1110) * progress)
                 cursor_y = round(485 + (button_y + button_height // 2 - 485) * progress)
                 cursor_scale = 0.55 if 2.35 <= time <= 2.58 else 0.62
                 draw_hand_cursor(
@@ -367,7 +371,7 @@ def render() -> None:
                 seed_y = round(438 + 18 * seed_reveal)
                 paste_rounded(
                     canvas,
-                    main_frame,
+                    clean_main_frame,
                     seed_x,
                     seed_y,
                     seed_width,
@@ -420,20 +424,6 @@ def render() -> None:
                 )
                 draw_pill(canvas, (x + 6, y + 6, x + 38, y + 25), (14, 14, 14), 5)
                 pil_text(canvas, (x + 22, y + 16), str(97 - index), FONT_BADGE, (255, 255, 255), anchor="mm")
-                draw_pill(
-                    canvas,
-                    (x + card_width - 62, y + card_height - 25, x + card_width - 6, y + card_height - 6),
-                    (11, 11, 11),
-                    5,
-                )
-                pil_text(
-                    canvas,
-                    (x + card_width - 34, y + card_height - 15),
-                    f"CORTE {index + 1}",
-                    FONT_BADGE,
-                    (255, 255, 255),
-                    anchor="mm",
-                )
 
             if time >= 7.35:
                 fade = ease_in_out((time - 7.35) / 0.65)
@@ -460,7 +450,7 @@ def render() -> None:
             "-preset",
             "slow",
             "-crf",
-            "16",
+            "10",
             "-pix_fmt",
             "yuv420p",
             "-movflags",

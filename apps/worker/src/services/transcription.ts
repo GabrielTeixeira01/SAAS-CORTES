@@ -90,7 +90,15 @@ export class LocalTranscriptionService {
     let stderr = "";
     let completedMessageReceived = false;
     let callbackChain = Promise.resolve();
+    let callbackError: unknown;
     let parseError: unknown;
+
+    const enqueueCallback = (callback: () => Promise<void> | void) => {
+      callbackChain = callbackChain.then(callback).catch((error: unknown) => {
+        callbackError ??= error;
+        child.kill();
+      });
+    };
 
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
@@ -99,7 +107,7 @@ export class LocalTranscriptionService {
 
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on("line", (line) => {
-      if (parseError || !line.trim()) return;
+      if (parseError || callbackError || !line.trim()) return;
       try {
         const message = bridgeMessageSchema.parse(JSON.parse(line));
         if (message.type === "complete") {
@@ -107,18 +115,16 @@ export class LocalTranscriptionService {
           return;
         }
         if (message.type === "status") {
-          callbackChain = callbackChain.then(() => Promise.resolve(onProgress?.(message)));
+          enqueueCallback(() => onProgress?.(message));
           return;
         }
         if (message.type === "progress") {
-          callbackChain = callbackChain.then(() => Promise.resolve(onProgress?.(message)));
+          enqueueCallback(() => onProgress?.(message));
           return;
         }
         responses.push({ offsetSeconds: message.offsetSeconds, response: message.response });
         const completedChunks = responses.length;
-        callbackChain = callbackChain.then(() =>
-          Promise.resolve(onChunkComplete?.(completedChunks, chunks.length)),
-        );
+        enqueueCallback(() => onChunkComplete?.(completedChunks, chunks.length));
       } catch (error) {
         parseError = error;
         child.kill();
@@ -164,6 +170,8 @@ export class LocalTranscriptionService {
       lines.close();
     }
     await callbackChain;
+
+    if (callbackError) throw callbackError;
 
     if (parseError) {
       throw new PipelineError(

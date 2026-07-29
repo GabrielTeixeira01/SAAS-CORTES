@@ -86,4 +86,38 @@ process.stdin.on("end", () => {
       ratio: 0.5,
     });
   });
+
+  it("propagates progress callback failures without an unhandled rejection", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "clipforge-transcription-test-"));
+    temporaryDirectories.push(directory);
+    const scriptPath = path.join(directory, "fake-transcriber.cjs");
+    await writeFile(
+      scriptPath,
+      `process.stdin.resume();
+process.stdin.on("end", () => {
+  console.log(JSON.stringify({ type: "status", phase: "loading-model" }));
+  setTimeout(() => {}, 1000);
+});`,
+      "utf8",
+    );
+    const env = loadWorkerEnv({
+      OLLAMA_API_KEY: "test-key",
+      PYTHON_PATH: process.execPath,
+      WHISPER_SCRIPT_PATH: scriptPath,
+      WHISPER_DEVICE: "cpu",
+      WHISPER_COMPUTE_TYPE: "int8",
+    });
+    const service = new LocalTranscriptionService(env);
+    const callbackFailure = new Error("processing canceled");
+
+    await expect(
+      service.transcribe(
+        [{ path: "first.mp3", index: 0, offsetSeconds: 0, durationSeconds: 10 }],
+        undefined,
+        async () => {
+          throw callbackFailure;
+        },
+      ),
+    ).rejects.toBe(callbackFailure);
+  });
 });
