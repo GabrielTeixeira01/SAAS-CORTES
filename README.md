@@ -33,10 +33,10 @@ docs/        arquitetura, API, pipeline, prompt e deploy
 
 ## Execução local
 
- cd "C:\Users\ri-qu\OneDrive\Área de Trabalho\SAAs"
-npm run dev -w @clipforge/web
-
-
+cd "C:\Users\ri-qu\OneDrive\Área de Trabalho\SAAs"
+npm run services:start
+npm run db:migrate
+npm run dev
 
 Com PostgreSQL, Redis para Windows e MinIO instalados, o projeto inicializa os serviços nativos e cria banco e bucket automaticamente:
 
