@@ -38,7 +38,13 @@ npm run services:start
 npm run db:migrate
 npm run dev
 
-Com PostgreSQL, Redis para Windows e MinIO instalados, o projeto inicializa os serviços nativos e cria banco e bucket automaticamente:
+Com PostgreSQL, Redis para Windows e MinIO instalados, inicialize todo o ambiente local (serviços, migrações e aplicação) com um único comando:
+
+```powershell
+npm run start:local
+```
+
+O comando permanece em execução enquanto a aplicação estiver ativa. Para executar cada etapa separadamente:
 
 ```powershell
 npm run services:start
@@ -46,10 +52,10 @@ npm run db:migrate
 npm run dev
 ```
 
-Os dados ficam em `%LOCALAPPDATA%\ClipForge`, fora do repositório e da pasta sincronizada pelo OneDrive. Para encerrar os serviços:
+Os dados ficam em `%LOCALAPPDATA%\ClipForge`, fora do repositório e da pasta sincronizada pelo OneDrive. Após interromper a aplicação com `Ctrl+C`, encerre os serviços locais com:
 
 ```powershell
-npm run services:stop
+npm run stop:local
 ```
 
 Depois, abra `http://localhost:3000`. No modo local, `AUTH_MODE=dev` habilita os headers `x-dev-user-*`; o backend rejeita esse modo quando `NODE_ENV=production`.
