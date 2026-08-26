@@ -3079,6 +3079,107 @@ footer {
 .auth-entry-button { min-width: 82px; }
 button.auth-notice { width: 100%; cursor: pointer; }
 
+/* Compact dark authentication layout inspired by the mobile sign-up experience. */
+.auth-gate-dialog:not(.auth-google-only-dialog) {
+  width: min(100%, 410px);
+  padding: 34px 24px 24px;
+  background: #242424;
+  border-radius: 16px;
+}
+.auth-gate-dialog:not(.auth-google-only-dialog) .auth-gate-heading h2 {
+  font-size: clamp(24px, 5vw, 27px);
+}
+.auth-gate-dialog:not(.auth-google-only-dialog) .auth-gate-heading p {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.auth-gate-dialog:not(.auth-google-only-dialog) .auth-gate-preview > button,
+.auth-gate-dialog:not(.auth-google-only-dialog) .auth-field input {
+  min-height: 48px;
+}
+/* Welcome shown once a local account has been created. */
+.signup-welcome-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(9px);
+}
+.signup-welcome-dialog {
+  position: relative;
+  width: min(100%, 470px);
+  padding: 30px 24px 24px;
+  color: #f5f5f5;
+  background: #111113;
+  border: 1px solid #343438;
+  border-radius: 10px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68);
+}
+.signup-welcome-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  color: #8e8e94;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.signup-welcome-close:hover { color: #fff; background: rgba(255, 255, 255, 0.07); }
+.signup-welcome-dialog h2 {
+  max-width: 390px;
+  margin: 0 38px 8px 0;
+  color: #43e59b;
+  font-size: clamp(23px, 5vw, 27px);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+.signup-welcome-description {
+  margin: 0;
+  color: #aaaab0;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.signup-welcome-verification {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  color: #d8c28b;
+  background: rgba(216, 194, 139, 0.08);
+  border: 1px solid rgba(216, 194, 139, 0.18);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.signup-welcome-benefits {
+  display: grid;
+  gap: 9px;
+  margin: 18px 0 20px;
+  padding: 0;
+  list-style: none;
+}
+.signup-welcome-benefits li { display: flex; align-items: flex-start; gap: 9px; color: #ededf0; font-size: 14px; line-height: 1.35; }
+.signup-welcome-benefits svg { flex: 0 0 auto; margin-top: 1px; color: #43e59b; }
+.signup-welcome-primary {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 18px;
+  color: #19191b;
+  background: #f5f5f7;
+  border: 0;
+  border-radius: 7px;
+  font: 650 14px Inter, sans-serif;
+  cursor: pointer;
+}
+.signup-welcome-primary:hover { background: #fff; }
 @keyframes auth-gate-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes auth-gate-rise {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }
@@ -7687,6 +7788,31 @@ select:focus-visible,
 .app-sidebar .side-bottom .account-sign-out span { display: none; }
 .app-sidebar .side-bottom .account-sign-out:hover { color: #fff; background: rgba(255,255,255,.07); }
 
+.auth-login-alternatives {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.auth-code-button {
+  width: auto !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  color: #c4c4ca !important;
+  background: transparent !important;
+  border: 0 !important;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  cursor: pointer;
+}
+.auth-code-button:hover { color: #b8ff5a !important; text-decoration: underline; }
+.auth-code-field input {
+  text-align: center;
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: 0.32em;
+  font-variant-numeric: tabular-nums;
+}
 .auth-forgot-button {
   justify-self: end;
   width: auto !important;

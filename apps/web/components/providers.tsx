@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 type User = { id: string; email: string; name: string | null; username: string | null; avatarUrl: string | null; authProvider: "LOCAL" | "GOOGLE" | "CLERK" | "NEXTAUTH"; emailVerifiedAt: string | null };
-type Session = { user: User; verificationRequired?: boolean; developmentVerificationUrl?: string };
-type DialogMode = "login" | "register" | "forgot" | "reset" | "change";
+type Session = { user: User; verificationRequired?: boolean; developmentVerificationUrl?: string; createdAccount?: boolean };
+type DialogMode = "login" | "register" | "email-code" | "forgot" | "reset" | "change";
 type AuthAnimation = { type: "login" | "logout" | "register" | "google"; title: string; subtitle: string; user?: User };
 type Auth = { getToken: () => Promise<string | null>; devUserId?: string; ready: boolean; clerkEnabled: boolean; authenticated: boolean; openSignIn: () => void; openChangePassword: () => void; updateAvatar: (avatarDataUrl: string) => Promise<void>; signOut: () => void; user?: User };
-type AuthField = "username" | "email" | "currentPassword" | "password" | "confirmation";
+type AuthField = "username" | "email" | "code" | "currentPassword" | "password" | "confirmation";
 type AuthPayload = Record<string, unknown> & { error?: { code?: string; message?: string; details?: unknown } };
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333";
@@ -41,7 +41,7 @@ function authFieldFromDetails(details: unknown): AuthField | undefined {
   if (!details || typeof details !== "object" || !("field" in details)) return undefined;
   const field = (details as { field?: unknown }).field;
   if (field === "newPassword") return "password";
-  return field === "username" || field === "email" || field === "currentPassword" || field === "password" || field === "confirmation"
+  return field === "username" || field === "email" || field === "code" || field === "currentPassword" || field === "password" || field === "confirmation"
     ? field
     : undefined;
 }
@@ -55,7 +55,7 @@ function passwordRequirements(value: string) {
 }
 
 function googleAuthenticationOnly() {
-  return true;
+  return false;
 }
 
 async function prepareAvatar(file: File): Promise<string> {
@@ -219,6 +219,8 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
   const [password, setPassword] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [emailCodeSent, setEmailCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<AuthField, string>>>({});
@@ -239,6 +241,8 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
     setPassword("");
     setCurrentPassword("");
     setConfirmation("");
+    setEmailCode("");
+    setEmailCodeSent(false);
   };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -260,10 +264,24 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
 
     setBusy(true);
     try {
-      if (mode === "login" || mode === "register") {
-        const payload = await authRequest(mode, mode === "login"
-          ? { email: normalizedEmail, password }
-          : { username: normalizedUsername, email: normalizedEmail, password }) as unknown as Session;
+      if (mode === "login" || mode === "email-code") {
+        if (!emailCodeSent) {
+          const payload = await authRequest("email-code/request", { email: normalizedEmail }) as {
+            message?: string;
+            accountExists?: boolean;
+          };
+          setEmailCodeSent(true);
+          setNotice(payload.message ?? "Enviamos um c\u00f3digo de 6 d\u00edgitos para seu e-mail.");
+          return;
+        }
+        const payload = await authRequest("email-code/verify", { email: normalizedEmail, code: emailCode }) as unknown as Session;
+        if (!payload.user) throw new Error("Não foi possível autenticar sua conta.");
+        close();
+        save(payload, payload.createdAccount ? "register" : "login");
+        return;
+      }
+      if (mode === "register") {
+        const payload = await authRequest(mode, { username: normalizedUsername, email: normalizedEmail, password }) as unknown as Session;
         if (!payload.user) throw new Error("Não foi possível autenticar sua conta.");
         close();
         save(payload, mode);
@@ -290,8 +308,8 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
     } finally { setBusy(false); }
   }
 
-  const title = mode === "login" ? "Entre na sua conta" : mode === "register" ? "Crie sua conta grátis" : mode === "forgot" ? "Recupere sua senha" : mode === "reset" ? "Crie uma nova senha" : "Altere sua senha";
-  const description = mode === "forgot" ? "Informe seu e-mail para receber o link de redefinição." : mode === "reset" ? "Escolha uma senha segura e confirme-a abaixo." : mode === "change" ? "Confirme sua senha atual antes de criar uma nova." : mode === "register" ? "Use seu e-mail e crie uma senha segura para começar." : "Transforme vídeos longos em clipes que prendem a atenção.";
+  const title = mode === "login" ? "Entre na sua conta" : mode === "register" ? "Termine seu cadastro para receber seus clipes grátis" : mode === "email-code" ? "Entre com um código" : mode === "forgot" ? "Recupere sua senha" : mode === "reset" ? "Crie uma nova senha" : "Altere sua senha";
+  const description = mode === "forgot" ? "Informe seu e-mail para receber o link de redefini\u00e7\u00e3o." : mode === "login" || mode === "email-code" ? (emailCodeSent ? `Digite o c\u00f3digo enviado para ${email.trim().toLowerCase()}.` : "Digite seu e-mail para receber um c\u00f3digo de acesso.") : mode === "reset" ? "Escolha uma senha segura e confirme-a abaixo." : mode === "change" ? "Confirme sua senha atual antes de criar uma nova." : "Plano gr\u00e1tis dispon\u00edvel. N\u00e3o \u00e9 necess\u00e1rio cart\u00e3o de cr\u00e9dito.";
 
   if (googleAuthenticationOnly()) {
     return <div className="auth-gate-backdrop" role="presentation" onMouseDown={close}>
@@ -325,8 +343,20 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
 
   return <div className="auth-gate-backdrop" role="presentation" onMouseDown={close}><section className="auth-gate-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" onMouseDown={(event) => event.stopPropagation()}>
     <button className="auth-gate-close" type="button" onClick={close} aria-label="Fechar"><X size={18} /></button>
-    <div className="auth-gate-heading"><span className="auth-gate-brand">ClipForge AI</span><h2 id="auth-title">{title}</h2><p>{description}</p></div>
+    <div className="auth-gate-heading"><h2 id="auth-title">{title}</h2><p>{description}</p></div>
     <form className="auth-gate-preview" onSubmit={submit}>
+      {mode === "login" || mode === "register" ? <>
+        <button className="auth-google-continue" type="button" disabled={busy} onClick={() => router.push(`${apiUrl}/v1/auth/google`)}>
+          <svg className="auth-google-logo" viewBox="0 0 18 18" aria-hidden="true">
+            <path fill="#4285f4" d="M17.64 9.205c0-.638-.057-1.252-.164-1.841H9v3.482h4.844a4.14 4.14 0 0 1-1.796 2.714v2.258h2.909c1.702-1.567 2.683-3.874 2.683-6.613Z" />
+            <path fill="#34a853" d="M9 18c2.43 0 4.468-.806 5.957-2.182l-2.909-2.258c-.806.54-1.835.86-3.048.86-2.344 0-4.328-1.585-5.037-3.714H.956v2.333A9 9 0 0 0 9 18Z" />
+            <path fill="#fbbc05" d="M3.963 10.706A5.42 5.42 0 0 1 3.682 9c0-.592.102-1.168.281-1.706V4.961H.956A9 9 0 0 0 0 9c0 1.452.347 2.827.956 4.039l3.007-2.333Z" />
+            <path fill="#ea4335" d="M9 3.58c1.322 0 2.508.454 3.442 1.346l2.582-2.582C13.463.892 11.426 0 9 0A9 9 0 0 0 .956 4.961l3.007 2.333C4.672 5.165 6.656 3.58 9 3.58Z" />
+          </svg>
+          Continuar com Google
+        </button>
+        <div className="auth-gate-divider"><span /><b>ou continue com e-mail</b><span /></div>
+      </> : null}
       {mode === "register" ? (
         <div className="auth-field">
           <label htmlFor="auth-username">Nome de usuário</label>
@@ -349,7 +379,7 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
           {fieldErrors.username ? <span id="auth-username-error" className="auth-field-error" role="alert">{fieldErrors.username}</span> : null}
         </div>
       ) : null}
-      {mode === "login" || mode === "register" || mode === "forgot" ? (
+      {mode === "login" || mode === "register" || mode === "email-code" || mode === "forgot" ? (
         <div className="auth-field">
           <label htmlFor="auth-email">E-mail <span className="auth-required-copy">(obrigatório)</span></label>
           <input
@@ -363,14 +393,36 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
             type="email"
             maxLength={320}
             inputMode="email"
-            autoComplete={mode === "login" ? "username" : "email"}
+            autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
-            disabled={busy}
+            disabled={busy || ((mode === "login" || mode === "email-code") && emailCodeSent)}
             aria-invalid={Boolean(fieldErrors.email)}
             aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
           />
           {fieldErrors.email ? <span id="auth-email-error" className="auth-field-error" role="alert">{fieldErrors.email}</span> : null}
+        </div>
+      ) : null}
+      {(mode === "login" || mode === "email-code") && emailCodeSent ? (
+        <div className="auth-field auth-code-field">
+          <label htmlFor="auth-email-code">Código de acesso</label>
+          <input
+            id="auth-email-code"
+            name="code"
+            required
+            value={emailCode}
+            onChange={(event) => { setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 6)); clearFieldError("code"); }}
+            placeholder="000000"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            disabled={busy}
+            aria-invalid={Boolean(fieldErrors.code)}
+            aria-describedby={fieldErrors.code ? "auth-code-error" : undefined}
+          />
+          {fieldErrors.code ? <span id="auth-code-error" className="auth-field-error" role="alert">{fieldErrors.code}</span> : null}
         </div>
       ) : null}
       {mode === "change" ? (
@@ -386,15 +438,15 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
           error={fieldErrors.currentPassword}
         />
       ) : null}
-      {mode !== "forgot" ? (
+      {mode !== "forgot" && mode !== "email-code" && mode !== "login" ? (
         <PasswordField
           key={mode}
           id="auth-password"
-          label={mode === "login" || mode === "register" ? "Senha" : "Nova senha"}
+          label={mode === "register" ? "Senha" : "Nova senha"}
           value={password}
           onChange={(value) => { setPassword(value); clearFieldError("password"); }}
-          placeholder={mode === "login" ? "Digite sua senha" : "Crie uma senha segura"}
-          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          placeholder="Crie uma senha segura"
+          autoComplete="new-password"
           disabled={busy}
           minLength={isNewPasswordMode ? 8 : undefined}
           maxLength={isNewPasswordMode ? 128 : undefined}
@@ -424,7 +476,7 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
           error={fieldErrors.confirmation}
         />
       ) : null}
-      {mode === "login" ? <button className="auth-forgot-button" type="button" onClick={() => selectMode("forgot")}>Esqueci minha senha</button> : null}
+
       {error ? <p className="auth-gate-error" role="alert" aria-live="assertive">{error}</p> : null}
       {notice ? <p className="auth-gate-success" role="status">{notice}</p> : null}
       {developmentResetUrl ? <a className="auth-reset-development-link" href={developmentResetUrl}>Abrir link de redefinição (desenvolvimento)</a> : null}
@@ -432,15 +484,14 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
         {busy ? (
           <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}>
             <LoaderCircle className="spin" size={16} />
-            {mode === "login" ? "Conectando..." : mode === "register" ? "Criando conta..." : "Processando..."}
+            {mode === "login" || mode === "email-code" ? (emailCodeSent ? "Validando c\u00f3digo..." : "Enviando c\u00f3digo...") : mode === "register" ? "Criando conta..." : "Processando..."}
           </span>
         ) : (
-          mode === "login" ? "Entrar com e-mail" : mode === "register" ? "Criar conta" : mode === "forgot" ? "Enviar instruções" : "Salvar nova senha"
+          mode === "login" || mode === "email-code" ? (emailCodeSent ? "Entrar com o c\u00f3digo" : "Continuar com e-mail") : mode === "register" ? "Criar conta" : mode === "forgot" ? "Enviar instru\u00e7\u00f5es" : "Salvar nova senha"
         )}
       </button>
-      {mode === "login" || mode === "register" ? <><div className="auth-gate-divider"><span /><b>ou</b><span /></div><button type="button" disabled={busy} onClick={() => router.push(`${apiUrl}/v1/auth/google`)}><strong className="auth-provider-google">G</strong> Continuar com Google</button></> : null}
     </form>
-    {mode === "login" || mode === "register" ? <p className="auth-gate-switch">{mode === "login" ? "Ainda não tem conta?" : "Já tem uma conta?"} <button type="button" onClick={() => selectMode(mode === "login" ? "register" : "login")}>{mode === "login" ? "Cadastre-se" : "Entrar"}</button></p> : mode === "forgot" ? <p className="auth-gate-switch"><button type="button" onClick={() => selectMode("login")}>Voltar para o login</button></p> : null}
+    {mode === "login" ? <p className="auth-gate-switch">Ainda não tem conta? <button type="button" onClick={() => router.push(`${apiUrl}/v1/auth/google`)}>Cadastre-se grátis</button></p> : mode === "register" || mode === "email-code" || mode === "forgot" ? <p className="auth-gate-switch"><button type="button" onClick={() => selectMode("login")}>Voltar para o login</button></p> : null}
     <p className="auth-gate-legal">
       Ao continuar, você concorda com os <a href={termsUrl} rel="noopener noreferrer">Termos de uso</a> e a{" "}
       <a href={privacyUrl} rel="noopener noreferrer">Política de privacidade</a> do ClipForge.
@@ -448,11 +499,39 @@ function AuthDialog({ close, save, initialMode, resetToken, onPasswordChanged }:
   </section></div>;
 }
 
+
+type SignupWelcome = { email: string; verificationRequired: boolean };
+
+function SignupWelcomeDialog({ welcome, close }: { welcome: SignupWelcome; close: () => void }) {
+  return (
+    <div className="signup-welcome-backdrop" role="presentation" onMouseDown={close}>
+      <section className="signup-welcome-dialog" role="dialog" aria-modal="true" aria-labelledby="signup-welcome-title" onMouseDown={(event) => event.stopPropagation()}>
+        <button className="signup-welcome-close" type="button" onClick={close} aria-label="Fechar"><X size={18} /></button>
+        <h2 id="signup-welcome-title">Seus créditos grátis estão prontos!</h2>
+        <p className="signup-welcome-description">
+          Você recebeu créditos para experimentar o ClipForge e transformar seus vídeos em cortes prontos para publicar.
+        </p>
+        {welcome.verificationRequired ? (
+          <p className="signup-welcome-verification">Confirme o link enviado para <strong>{welcome.email}</strong> antes do primeiro processamento.</p>
+        ) : null}
+        <ul className="signup-welcome-benefits">
+          <li><CheckCircle2 size={16} aria-hidden="true" /><span><strong>54 créditos gratuitos</strong>, concedidos uma única vez</span></li>
+          <li><CheckCircle2 size={16} aria-hidden="true" /><span><strong>1 crédito</strong> processa até 60 segundos selecionados</span></li>
+          <li><CheckCircle2 size={16} aria-hidden="true" /><span>Não é necessário cartão e não há renovação automática</span></li>
+        </ul>
+        <button className="signup-welcome-primary" type="button" onClick={close}>
+          {welcome.verificationRequired ? "Entendi, vou confirmar meu e-mail" : "Começar a criar"}
+        </button>
+      </section>
+    </div>
+  );
+}
 export function Providers({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User>();
   const [ready, setReady] = useState(false);
   const [dialog, setDialog] = useState<{ mode: DialogMode; resetToken?: string }>();
   const [authAnimation, setAuthAnimation] = useState<AuthAnimation | null>(null);
+  const [signupWelcome, setSignupWelcome] = useState<SignupWelcome>();
 
   const save = useCallback((session: Session, type: "login" | "register" | "google" = "login") => {
     setAuthAnimation({
@@ -471,6 +550,12 @@ export function Providers({ children }: { children: ReactNode }) {
 
       window.setTimeout(() => {
         setAuthAnimation(null);
+        if (type === "register") {
+          setSignupWelcome({
+            email: session.user.email,
+            verificationRequired: Boolean(session.verificationRequired),
+          });
+        }
       }, 350);
     }, 950);
   }, []);
@@ -521,6 +606,7 @@ export function Providers({ children }: { children: ReactNode }) {
     const url = new URL(window.location.href);
     const fragmentParams = new URLSearchParams(url.hash.slice(1));
     const googleCallback = url.searchParams.get("auth") === "google";
+    const googleSignup = googleCallback && url.searchParams.get("signup") === "1";
     const fragmentResetToken = fragmentParams.get("reset_token");
     const legacyResetToken = url.searchParams.get("reset_token");
     const resetToken = fragmentResetToken ?? legacyResetToken;
@@ -537,7 +623,10 @@ export function Providers({ children }: { children: ReactNode }) {
       if (resetToken) setDialog({ mode: "reset", resetToken });
     }, 0);
 
-    if (googleCallback) url.searchParams.delete("auth");
+    if (googleCallback) {
+      url.searchParams.delete("auth");
+      url.searchParams.delete("signup");
+    }
     if (fragmentResetToken) {
       fragmentParams.delete("reset_token");
     }
@@ -590,7 +679,12 @@ export function Providers({ children }: { children: ReactNode }) {
             subtitle: `Bem-vindo(a), ${freshUser.name || freshUser.username || "Criador"}. Seu estúdio está pronto.`,
             user: freshUser,
           });
-          window.setTimeout(() => setAuthAnimation(null), 850);
+          window.setTimeout(() => {
+            setAuthAnimation(null);
+            if (googleSignup) {
+              setSignupWelcome({ email: freshUser.email, verificationRequired: false });
+            }
+          }, 850);
         }
       } catch {
         if (!verificationToken && !verificationFailed) setAuthAnimation(null);
@@ -627,6 +721,7 @@ export function Providers({ children }: { children: ReactNode }) {
         />
       ) : null}
       {authAnimation ? <AuthTransitionOverlay animation={authAnimation} /> : null}
+      {signupWelcome ? <SignupWelcomeDialog welcome={signupWelcome} close={() => setSignupWelcome(undefined)} /> : null}
     </AuthContext.Provider>
   );
 }

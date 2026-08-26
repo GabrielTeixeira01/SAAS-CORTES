@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   AuthProvider,
   ensureCreditWalletInTransaction,
@@ -33,6 +33,14 @@ import {
   existingPasswordSchema,
   newPasswordSchema,
 } from "../lib/password-policy.js";
+import {
+  createEmailLoginCode,
+  emailDomainAcceptsMail,
+  EMAIL_LOGIN_CODE_MAX_ATTEMPTS,
+  EMAIL_LOGIN_CODE_TTL_MS,
+  emailLoginCodeHash,
+  sendEmailLoginCode,
+} from "../lib/email-login-code.js";
 import { sendTransactionalEmail } from "../lib/transactional-email.js";
 import { sendWelcomeEmailOnce } from "../lib/welcome-email.js";
 
@@ -63,6 +71,11 @@ const registerCredentialsSchema = z.object({
 const loginCredentialsSchema = z.object({
   email: emailSchema,
   password: existingPasswordSchema,
+});
+const requestEmailLoginCodeSchema = z.object({ email: emailSchema });
+const verifyEmailLoginCodeSchema = z.object({
+  email: emailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, "Digite o código de 6 dígitos."),
 });
 
 const resetTokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -312,28 +325,6 @@ async function sendPasswordResetEmail(input: { email: string; resetUrl: string; 
 }
 
 export const authRoutes: FastifyPluginAsync = async (app) => {
-  const disabledLocalAuthenticationPaths = new Set([
-    "/register",
-    "/login",
-    "/verify-email",
-    "/resend-verification",
-    "/forgot-password",
-    "/reset-password",
-    "/change-password",
-  ]);
-
-  app.addHook("onRequest", async (request) => {
-    const pathname = new URL(request.url, "http://clipforge.local").pathname;
-    const authPath = pathname.replace(/^\/v1\/auth/, "");
-    if (disabledLocalAuthenticationPaths.has(authPath)) {
-      throw new AppError(
-        "BAD_REQUEST",
-        "O acesso por e-mail e senha foi desativado. Continue com o Google.",
-        410,
-      );
-    }
-  });
-
   app.addHook("onSend", async (_request, reply, payload) => {
     reply.header("cache-control", "no-store");
     return payload;
@@ -635,6 +626,191 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   );
 
   app.post(
+    "/email-code/request",
+    { config: { auth: false, rateLimit: { max: getEnv().NODE_ENV === "production" ? 5 : 30, timeWindow: "15 minutes" } } },
+    async (request) => {
+      const env = localAuthEnv();
+      const input = requestEmailLoginCodeSchema.parse(request.body);
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const user = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: "insensitive" }, deletedAt: null },
+      });
+      if (!user && !await emailDomainAcceptsMail(normalizedEmail)) {
+        throw new AppError("BAD_REQUEST", "Este dom\u00ednio de e-mail n\u00e3o pode receber mensagens.", 400);
+      }
+      const principalId = user?.id ?? `signup:${normalizedEmail}`;
+      const code = createEmailLoginCode();
+      const now = new Date();
+      const record = await prisma.$transaction(async (transaction) => {
+        if (user) {
+          await transaction.emailLoginCode.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: now },
+          });
+          return transaction.emailLoginCode.create({
+            data: {
+              userId: user.id,
+              codeHash: emailLoginCodeHash(env.AUTH_JWT_SECRET!, principalId, code),
+              expiresAt: new Date(now.getTime() + EMAIL_LOGIN_CODE_TTL_MS),
+            },
+          });
+        }
+        await transaction.emailSignupCode.updateMany({
+          where: { email: { equals: normalizedEmail, mode: "insensitive" }, usedAt: null },
+          data: { usedAt: now },
+        });
+        return transaction.emailSignupCode.create({
+          data: {
+            email: normalizedEmail,
+            codeHash: emailLoginCodeHash(env.AUTH_JWT_SECRET!, principalId, code),
+            expiresAt: new Date(now.getTime() + EMAIL_LOGIN_CODE_TTL_MS),
+          },
+        });
+      }, AUTH_TRANSACTION_OPTIONS);
+
+      try {
+        const sent = await sendEmailLoginCode({
+          env,
+          email: user?.email ?? normalizedEmail,
+          code,
+          codeId: record.id,
+        });
+        if (!sent) throw new Error("Transactional email is not configured");
+        return {
+          accountExists: Boolean(user),
+          message: user
+            ? "Enviamos um c\u00f3digo de 6 d\u00edgitos para o seu e-mail."
+            : "Enviamos um c\u00f3digo para confirmar seu e-mail e criar sua conta.",
+        };
+      } catch (error) {
+        request.log.error({ err: error, accountExists: Boolean(user) }, "Email access code could not be sent");
+        if (user) {
+          await prisma.emailLoginCode.updateMany({
+            where: { id: record.id, usedAt: null },
+            data: { usedAt: new Date() },
+          });
+        } else {
+          await prisma.emailSignupCode.updateMany({
+            where: { id: record.id, usedAt: null },
+            data: { usedAt: new Date() },
+          });
+        }
+        throw new AppError(
+          "EMAIL_DELIVERY_FAILED",
+          "N\u00e3o foi poss\u00edvel enviar o c\u00f3digo agora. Tente novamente em alguns minutos.",
+          503,
+        );
+      }
+    },
+  );
+
+  app.post(
+    "/email-code/verify",
+    { config: { auth: false, rateLimit: { max: getEnv().NODE_ENV === "production" ? 10 : 50, timeWindow: "15 minutes" } } },
+    async (request, reply) => {
+      const env = localAuthEnv();
+      const input = verifyEmailLoginCodeSchema.parse(request.body);
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const user = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: "insensitive" }, deletedAt: null },
+      });
+      const principalId = user?.id ?? `signup:${normalizedEmail}`;
+      const now = new Date();
+      const record = user
+        ? await prisma.emailLoginCode.findFirst({
+            where: {
+              userId: user.id,
+              usedAt: null,
+              expiresAt: { gt: now },
+              attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : await prisma.emailSignupCode.findFirst({
+            where: {
+              email: { equals: normalizedEmail, mode: "insensitive" },
+              usedAt: null,
+              expiresAt: { gt: now },
+              attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS },
+            },
+            orderBy: { createdAt: "desc" },
+          });
+      if (!record) throw new AppError("UNAUTHORIZED", "C\u00f3digo inv\u00e1lido ou expirado.", 401);
+
+      const candidateHash = emailLoginCodeHash(env.AUTH_JWT_SECRET!, principalId, input.code);
+      const matches = timingSafeEqual(Buffer.from(record.codeHash, "hex"), Buffer.from(candidateHash, "hex"));
+      if (!matches) {
+        if (user) {
+          await prisma.emailLoginCode.updateMany({
+            where: { id: record.id, usedAt: null, attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS } },
+            data: { attempts: { increment: 1 } },
+          });
+        } else {
+          await prisma.emailSignupCode.updateMany({
+            where: { id: record.id, usedAt: null, attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS } },
+            data: { attempts: { increment: 1 } },
+          });
+        }
+        throw new AppError("UNAUTHORIZED", "C\u00f3digo inv\u00e1lido ou expirado.", 401);
+      }
+
+      const result = await prisma.$transaction(async (transaction) => {
+        const consumed = user
+          ? await transaction.emailLoginCode.updateMany({
+              where: { id: record.id, usedAt: null, expiresAt: { gt: now }, attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS } },
+              data: { usedAt: now },
+            })
+          : await transaction.emailSignupCode.updateMany({
+              where: { id: record.id, usedAt: null, expiresAt: { gt: now }, attempts: { lt: EMAIL_LOGIN_CODE_MAX_ATTEMPTS } },
+              data: { usedAt: now },
+            });
+        if (consumed.count !== 1) {
+          throw new AppError("UNAUTHORIZED", "C\u00f3digo inv\u00e1lido ou expirado.", 401);
+        }
+        if (user) {
+          const updated = await transaction.user.update({
+            where: { id: user.id },
+            data: { emailVerifiedAt: user.emailVerifiedAt ?? now },
+          });
+          await transaction.emailLoginCode.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: now },
+          });
+          await ensureCreditWalletInTransaction(transaction, user.id);
+          return { user: updated, createdAccount: false };
+        }
+        const created = await transaction.user.create({
+          data: {
+            authProvider: AuthProvider.LOCAL,
+            email: normalizedEmail,
+            emailVerifiedAt: now,
+          },
+        });
+        await transaction.emailSignupCode.updateMany({
+          where: { email: { equals: normalizedEmail, mode: "insensitive" }, usedAt: null },
+          data: { usedAt: now },
+        });
+        await ensureCreditWalletInTransaction(transaction, created.id);
+        return { user: created, createdAccount: true };
+      }, AUTH_TRANSACTION_OPTIONS);
+
+      if (result.createdAccount) {
+        try {
+          await sendWelcomeEmailOnce({ env, userId: result.user.id });
+        } catch (error) {
+          request.log.error({ err: error, userId: result.user.id }, "Welcome email could not be sent");
+        }
+      }
+      return authenticatedReply(
+        reply,
+        result.user,
+        env,
+        result.createdAccount ? 201 : 200,
+        { createdAccount: result.createdAccount },
+      );
+    },
+  );
+  app.post(
     "/login",
     {
       config: {
@@ -801,9 +977,18 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
     const profile = await profileResponse.json() as { sub?: string; email?: string; name?: string; picture?: string; email_verified?: boolean };
     if (!profileResponse.ok || !profile.sub || !profile.email || !profile.email_verified) throw new AppError("UNAUTHORIZED", "Sua conta do Google precisa ter um e-mail verificado.", 401);
+    const existingGoogleUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { authProvider: AuthProvider.GOOGLE, authProviderUserId: profile.sub },
+          { email: { equals: profile.email, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    });
     const user = await createOrUpdateUser({ provider: AuthProvider.GOOGLE, providerUserId: profile.sub, email: profile.email.toLowerCase(), ...(profile.name ? { name: profile.name } : {}), ...(profile.picture ? { avatarUrl: profile.picture } : {}), verified: true });
     const token = await createUserSession(user.id, user.authVersion, env);
-    const destination = new URL(env.WEB_URL); destination.searchParams.set("auth", "google");
+    const destination = new URL(env.WEB_URL); destination.searchParams.set("auth", "google"); if (!existingGoogleUser) destination.searchParams.set("signup", "1");
     reply.header("set-cookie", [
       `clipforge_oauth_state=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0; Priority=High${env.NODE_ENV === "production" ? "; Secure" : ""}`,
       sessionCookie(token, env.AUTH_SESSION_TTL_HOURS, env.NODE_ENV === "production"),

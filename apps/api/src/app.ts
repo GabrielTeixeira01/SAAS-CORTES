@@ -95,7 +95,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       error: {
         code: statusCode === 429 ? "RATE_LIMITED" : statusCode < 500 ? "BAD_REQUEST" : "INTERNAL_ERROR",
         message:
-          statusCode < 500 && typeof unknownError.message === "string"
+          statusCode === 429
+            ? "Muitas tentativas. Aguarde alguns minutos e tente novamente."
+            : statusCode < 500 && typeof unknownError.message === "string"
             ? unknownError.message
             : "An unexpected error occurred",
         requestId: request.id,

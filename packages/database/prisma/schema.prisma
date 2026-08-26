@@ -120,29 +120,30 @@ enum CreditTransactionType {
 }
 
 model User {
-  id                 String        @id @default(uuid()) @db.Uuid
-  authProvider       AuthProvider  @default(CLERK) @map("auth_provider")
-  authProviderUserId String?       @map("auth_provider_user_id")
-  passwordHash       String?       @map("password_hash") @db.Text
-  authVersion        Int           @default(0) @map("auth_version")
-  username           String?       @db.VarChar(40)
-  email              String        @unique @db.VarChar(320)
-  emailVerifiedAt    DateTime?     @map("email_verified_at") @db.Timestamptz(3)
-  welcomeEmailSentAt DateTime?     @map("welcome_email_sent_at") @db.Timestamptz(3)
-  welcomeEmailClaimedAt DateTime?  @map("welcome_email_claimed_at") @db.Timestamptz(3)
-  name               String?       @db.VarChar(160)
-  avatarUrl          String?       @map("avatar_url") @db.Text
-  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt          DateTime?     @map("deleted_at") @db.Timestamptz(3)
+  id                    String       @id @default(uuid()) @db.Uuid
+  authProvider          AuthProvider @default(CLERK) @map("auth_provider")
+  authProviderUserId    String?      @map("auth_provider_user_id")
+  passwordHash          String?      @map("password_hash") @db.Text
+  authVersion           Int          @default(0) @map("auth_version")
+  username              String?      @db.VarChar(40)
+  email                 String       @unique @db.VarChar(320)
+  emailVerifiedAt       DateTime?    @map("email_verified_at") @db.Timestamptz(3)
+  welcomeEmailSentAt    DateTime?    @map("welcome_email_sent_at") @db.Timestamptz(3)
+  welcomeEmailClaimedAt DateTime?    @map("welcome_email_claimed_at") @db.Timestamptz(3)
+  name                  String?      @db.VarChar(160)
+  avatarUrl             String?      @map("avatar_url") @db.Text
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt             DateTime?    @map("deleted_at") @db.Timestamptz(3)
 
-  projects     Project[]
-  subscription Subscription?
-  creditWallet CreditWallet?
-  creditTransactions CreditTransaction[]
-  passwordResetTokens PasswordResetToken[]
+  projects                Project[]
+  subscription            Subscription?
+  creditWallet            CreditWallet?
+  creditTransactions      CreditTransaction[]
+  passwordResetTokens     PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
-  sessions           UserSession[]
+  emailLoginCodes         EmailLoginCode[]
+  sessions                UserSession[]
 
   @@unique([authProvider, authProviderUserId])
   @@index([createdAt])
@@ -152,13 +153,13 @@ model User {
 }
 
 model UserSession {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash") @db.Char(64)
-  authVersion Int     @default(0) @map("auth_version")
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
-  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash") @db.Char(64)
+  authVersion Int       @default(0) @map("auth_version")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -196,6 +197,36 @@ model EmailVerificationToken {
   @@map("email_verification_tokens")
 }
 
+model EmailLoginCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @map("code_hash") @db.Char(64)
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt, expiresAt, createdAt])
+  @@index([expiresAt])
+  @@map("email_login_codes")
+}
+
+model EmailSignupCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  email     String    @db.VarChar(320)
+  codeHash  String    @map("code_hash") @db.Char(64)
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([email, usedAt, expiresAt, createdAt])
+  @@index([expiresAt])
+  @@map("email_signup_codes")
+}
+
 model Project {
   id          String        @id @default(uuid()) @db.Uuid
   userId      String        @map("user_id") @db.Uuid
@@ -206,10 +237,10 @@ model Project {
   updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   archivedAt  DateTime?     @map("archived_at") @db.Timestamptz(3)
 
-  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  videos Video[]
-  jobs   ProcessingJob[]
-  clips  Clip[]
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videos       Video[]
+  jobs         ProcessingJob[]
+  clips        Clip[]
   musicUploads MusicUpload[]
 
   @@index([userId, status, updatedAt])
@@ -246,24 +277,24 @@ model Video {
   sourceSizeBytes      BigInt?         @map("source_size_bytes")
   sourceChecksumSha256 String?         @map("source_checksum_sha256") @db.Char(64)
   durationMs           Int?            @map("duration_ms")
-  width                 Int?
-  height                Int?
-  frameRate             Float?         @map("frame_rate")
-  audioLanguage         String?         @map("audio_language") @db.VarChar(16)
+  width                Int?
+  height               Int?
+  frameRate            Float?          @map("frame_rate")
+  audioLanguage        String?         @map("audio_language") @db.VarChar(16)
   transcriptText       String?         @map("transcript_text") @db.Text
   transcriptJson       Json?           @map("transcript_json") @db.JsonB
   transcriptStorageKey String?         @map("transcript_storage_key") @db.Text
-  wordCount             Int?            @map("word_count")
-  failureCode           String?         @map("failure_code") @db.VarChar(80)
-  failureMessage        String?         @map("failure_message") @db.Text
-  uploadedAt            DateTime?       @map("uploaded_at") @db.Timestamptz(3)
-  processedAt           DateTime?       @map("processed_at") @db.Timestamptz(3)
-  createdAt             DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt             DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  wordCount            Int?            @map("word_count")
+  failureCode          String?         @map("failure_code") @db.VarChar(80)
+  failureMessage       String?         @map("failure_message") @db.Text
+  uploadedAt           DateTime?       @map("uploaded_at") @db.Timestamptz(3)
+  processedAt          DateTime?       @map("processed_at") @db.Timestamptz(3)
+  createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  project Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  jobs    ProcessingJob[]
-  clips   Clip[]
+  project            Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  jobs               ProcessingJob[]
+  clips              Clip[]
   creditTransactions CreditTransaction[]
 
   @@index([projectId, createdAt])
@@ -299,9 +330,9 @@ model ProcessingJob {
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  video   Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  clips   Clip[]
+  project            Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  video              Video               @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  clips              Clip[]
   creditTransactions CreditTransaction[]
 
   @@unique([queueName, queueJobId])
@@ -388,7 +419,7 @@ model Subscription {
   billingCycle           BillingCycle         @default(MONTHLY) @map("billing_cycle")
   status                 SubscriptionStatus   @default(INCOMPLETE)
   monthlyCreditLimit     Int                  @default(0) @map("monthly_credit_limit")
-  nextCreditResetAt      DateTime?             @map("next_credit_reset_at") @db.Timestamptz(3)
+  nextCreditResetAt      DateTime?            @map("next_credit_reset_at") @db.Timestamptz(3)
   cancelAtPeriodEnd      Boolean              @default(false) @map("cancel_at_period_end")
   currentPeriodStart     DateTime?            @map("current_period_start") @db.Timestamptz(3)
   currentPeriodEnd       DateTime?            @map("current_period_end") @db.Timestamptz(3)
@@ -422,17 +453,17 @@ model CreditWallet {
 }
 
 model CreditTransaction {
-  id                String                @id @default(uuid()) @db.Uuid
-  userId            String                @map("user_id") @db.Uuid
-  videoId           String?               @map("video_id") @db.Uuid
-  processingJobId   String?               @map("processing_job_id") @db.Uuid
-  subscriptionId    String?               @map("subscription_id") @db.Uuid
-  amount            Int
-  balanceAfter      Int                   @map("balance_after")
-  type              CreditTransactionType
-  description       String                @db.VarChar(255)
-  idempotencyKey    String                @unique @map("idempotency_key") @db.VarChar(255)
-  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  id              String                @id @default(uuid()) @db.Uuid
+  userId          String                @map("user_id") @db.Uuid
+  videoId         String?               @map("video_id") @db.Uuid
+  processingJobId String?               @map("processing_job_id") @db.Uuid
+  subscriptionId  String?               @map("subscription_id") @db.Uuid
+  amount          Int
+  balanceAfter    Int                   @map("balance_after")
+  type            CreditTransactionType
+  description     String                @db.VarChar(255)
+  idempotencyKey  String                @unique @map("idempotency_key") @db.VarChar(255)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
 
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   video         Video?         @relation(fields: [videoId], references: [id], onDelete: SetNull)

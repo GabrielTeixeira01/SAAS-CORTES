@@ -4,6 +4,7 @@ $nativeRoot = "C:\tmp\clipforge-native"
 $postgresData = Join-Path $nativeRoot "postgres-data"
 $redisData = Join-Path $nativeRoot "redis"
 $minioData = Join-Path $nativeRoot "minio-data"
+$postgresPort = 5433
 $wingetPackages = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
 
 New-Item -ItemType Directory -Force -Path $nativeRoot, $redisData, $minioData | Out-Null
@@ -47,9 +48,9 @@ if (-not (Test-Path (Join-Path $postgresData "PG_VERSION"))) {
   & $initdbExe -D $postgresData -U clipforge -A scram-sha-256 --pwfile=$passwordFile --encoding=UTF8 --no-locale
 }
 
-& $pgIsReadyExe -h 127.0.0.1 -p 5432 *> $null
+& $pgIsReadyExe -h 127.0.0.1 -p $postgresPort *> $null
 if ($LASTEXITCODE -ne 0) {
-  & $pgCtlExe -D $postgresData -o "-p 5432 -h 127.0.0.1" -l (Join-Path $nativeRoot "postgres.log") start
+  & $pgCtlExe -D $postgresData -o "-p $postgresPort -h 127.0.0.1" -l (Join-Path $nativeRoot "postgres.log") start
 }
 
 $runningRedis = Get-Process -Name "redis-server" -ErrorAction SilentlyContinue
@@ -85,13 +86,13 @@ if (-not (Get-Process -Name "minio" -ErrorAction SilentlyContinue)) {
 
 Start-Sleep -Seconds 2
 $env:PGPASSWORD = "clipforge"
-$databaseExists = & $psqlExe -h 127.0.0.1 -p 5432 -U clipforge -d postgres -w -Atc "select 1 from pg_database where datname = 'clipforge'" 2>$null
-if ($databaseExists.Trim() -ne "1") {
-  & $createdbExe -h 127.0.0.1 -p 5432 -U clipforge clipforge -w 2>$null
+$databaseExists = & $psqlExe -h 127.0.0.1 -p $postgresPort -U clipforge -d postgres -w -Atc "select 1 from pg_database where datname = 'clipforge'" 2>$null
+if ($databaseExists -ne "1") {
+  & $createdbExe -h 127.0.0.1 -p $postgresPort -U clipforge clipforge -w 2>$null
 }
 Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 
-Write-Output "PostgreSQL: 127.0.0.1:5432"
+Write-Output "PostgreSQL: 127.0.0.1:$postgresPort"
 Write-Output "Redis:      127.0.0.1:6379"
 Write-Output "MinIO API:  http://127.0.0.1:9000"
 Write-Output "MinIO UI:   http://127.0.0.1:9001"
