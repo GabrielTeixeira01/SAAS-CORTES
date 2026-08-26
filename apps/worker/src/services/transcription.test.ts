@@ -120,4 +120,49 @@ process.stdin.on("end", () => {
       ),
     ).rejects.toBe(callbackFailure);
   });
+
+  it("requests Whisper translation when English captions are selected", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "clipforge-transcription-test-"));
+    temporaryDirectories.push(directory);
+    const scriptPath = path.join(directory, "fake-transcriber.cjs");
+    await writeFile(
+      scriptPath,
+      `let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  const request = JSON.parse(input);
+  console.log(JSON.stringify({
+    type: "chunk",
+    offsetSeconds: 0,
+    response: {
+      language: request.task === "translate" ? "en" : "pt",
+      duration: 1,
+      text: request.task,
+      words: [{ word: request.task, start: 0, end: 1 }],
+      segments: [{ id: 0, text: request.task, start: 0, end: 1 }]
+    }
+  }));
+  console.log(JSON.stringify({ type: "complete", device: "cpu", computeType: "int8" }));
+});`,
+      "utf8",
+    );
+    const env = loadWorkerEnv({
+      OLLAMA_API_KEY: "test-key",
+      PYTHON_PATH: process.execPath,
+      WHISPER_SCRIPT_PATH: scriptPath,
+      WHISPER_DEVICE: "cpu",
+      WHISPER_COMPUTE_TYPE: "int8",
+    });
+    const service = new LocalTranscriptionService(env);
+
+    const result = await service.transcribe(
+      [{ path: "first.mp3", index: 0, offsetSeconds: 0, durationSeconds: 1 }],
+      undefined,
+      undefined,
+      "en",
+    );
+
+    expect(result).toMatchObject({ language: "en", text: "translate" });
+  });
 });

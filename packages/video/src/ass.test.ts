@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { cssHexToAss, escapeAssText, formatAssTimestamp, generateKaraokeAss } from "./ass.js";
+import {
+  cssHexToAss,
+  escapeAssText,
+  formatAssTimestamp,
+  generateKaraokeAss,
+  resolveCaptionMarginV,
+} from "./ass.js";
 
 describe("ASS helpers", () => {
   it("converts CSS RGB to ASS BGR", () => {
@@ -18,6 +24,30 @@ describe("ASS helpers", () => {
 });
 
 describe("generateKaraokeAss", () => {
+  it.each([
+    [1080, 1920, 270],
+    [1080, 1080, 152],
+    [1920, 1080, 152],
+    [1080, 1350, 190],
+  ])("uses a proportional caption safe area for %ix%i", (width, height, margin) => {
+    expect(resolveCaptionMarginV(height)).toBe(margin);
+    const ass = generateKaraokeAss(
+      [{ word: "teste", start: 0, end: 1 }],
+      { width, height, position: "BOTTOM" },
+    );
+    expect(ass).toContain(`PlayResX: ${width}`);
+    expect(ass).toContain(`PlayResY: ${height}`);
+    expect(ass).toContain(`,2,60,60,${margin},1`);
+  });
+
+  it("keeps an explicitly selected caption margin", () => {
+    const ass = generateKaraokeAss(
+      [{ word: "teste", start: 0, end: 1 }],
+      { height: 1080, marginV: 90 },
+    );
+    expect(ass).toContain(",2,60,60,90,1");
+  });
+
   it("highlights only the active word, adds a pop and wraps long captions", () => {
     const ass = generateKaraokeAss(
       [

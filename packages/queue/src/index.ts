@@ -78,6 +78,13 @@ export function getVideoQueue(): Queue<VideoQueueJobData, unknown, VideoJobNameT
   return videoQueue;
 }
 
+export async function checkQueueConnection(): Promise<void> {
+  const connection = getProducerConnection();
+  if (connection.status === "wait") await connection.connect();
+  const response = await connection.ping();
+  if (response !== "PONG") throw new Error("Redis readiness check returned an unexpected response");
+}
+
 const durableJobOptions = (jobId: string): JobsOptions => ({
   jobId,
   attempts: 3,

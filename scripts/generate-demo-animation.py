@@ -217,14 +217,40 @@ def draw_hand_cursor(
     return hotspot_x, hotspot_y
 
 
-def read_looped(capture: cv2.VideoCapture) -> np.ndarray:
-    ok, frame = capture.read()
-    if not ok:
-        capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
-        ok, frame = capture.read()
-    if not ok:
-        raise RuntimeError("Nao foi possivel ler um dos videos da demonstracao.")
-    return frame
+class LoopedVideoReader:
+    """Read source frames against a real-time clock, independent of output FPS."""
+
+    def __init__(self, path: Path) -> None:
+        self.capture = cv2.VideoCapture(str(path))
+        if not self.capture.isOpened():
+            raise RuntimeError(f"Nao foi possivel abrir o video: {path}")
+        self.fps = self.capture.get(cv2.CAP_PROP_FPS)
+        self.frame_count = round(self.capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        if self.fps <= 0 or self.frame_count <= 0:
+            raise RuntimeError(f"Metadados de video invalidos: {path}")
+        self.current_index = -1
+        self.current_frame: np.ndarray | None = None
+
+    def read_at(self, time_seconds: float) -> np.ndarray:
+        target_index = int(max(0.0, time_seconds) * self.fps) % self.frame_count
+        if target_index == self.current_index and self.current_frame is not None:
+            return self.current_frame
+
+        if target_index != self.current_index + 1:
+            self.capture.set(cv2.CAP_PROP_POS_FRAMES, target_index)
+        ok, frame = self.capture.read()
+        if not ok:
+            self.capture.set(cv2.CAP_PROP_POS_FRAMES, target_index)
+            ok, frame = self.capture.read()
+        if not ok:
+            raise RuntimeError("Nao foi possivel ler um dos videos da demonstracao.")
+
+        self.current_index = target_index
+        self.current_frame = frame
+        return frame
+
+    def release(self) -> None:
+        self.capture.release()
 
 
 def background() -> np.ndarray:
@@ -245,9 +271,7 @@ def render() -> None:
     if missing:
         raise FileNotFoundError(f"Videos ausentes: {', '.join(missing)}")
 
-    captures = [cv2.VideoCapture(str(path)) for path in sources]
-    if not all(capture.isOpened() for capture in captures):
-        raise RuntimeError("Nao foi possivel abrir todos os videos da demonstracao.")
+    readers = [LoopedVideoReader(path) for path in sources]
 
     writer = cv2.VideoWriter(
         str(RAW_OUTPUT),
@@ -263,7 +287,7 @@ def render() -> None:
             time = frame_number / FPS
             canvas = background()
 
-            main_frame = read_looped(captures[0])
+            main_frame = readers[0].read_at(time)
             clean_main_frame = remove_burned_captions(main_frame)
             main_reveal = ease_out_back((time - 0.08) / 0.82)
             main_width = max(1, round(620 * (0.38 + 0.62 * main_reveal)))
@@ -385,9 +409,9 @@ def render() -> None:
             card_height = 249
             gap = 38
             start_x = (WIDTH - (card_width * 5 + gap * 4)) // 2
-            for index, capture in enumerate(captures[1:]):
-                clip_frame = read_looped(capture)
+            for index, reader in enumerate(readers[1:]):
                 reveal_start = 2.78 + index * 0.14
+                clip_frame = reader.read_at(max(0.0, time - reveal_start))
                 reveal = ease_out_back((time - reveal_start) / 0.5)
                 if reveal <= 0:
                     continue
@@ -433,8 +457,8 @@ def render() -> None:
             writer.write(canvas)
     finally:
         writer.release()
-        for capture in captures:
-            capture.release()
+        for reader in readers:
+            reader.release()
 
     subprocess.run(
         [

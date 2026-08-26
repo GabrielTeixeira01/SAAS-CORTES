@@ -1,3 +1,5 @@
+/* App Router applies these font links globally from the root layout. */
+/* eslint-disable @next/next/no-page-custom-font */
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 

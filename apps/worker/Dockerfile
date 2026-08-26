@@ -20,10 +20,12 @@ RUN npm prune --omit=dev
 
 FROM node:22-bookworm-slim AS runtime
 
+ARG WHISPER_MODEL=small
+
 COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 fonts-montserrat fonts-roboto \
-    && python3 -m pip install --no-cache-dir --break-system-packages yt-dlp -r /tmp/worker-requirements.txt \
+    && python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/worker-requirements.txt \
     && fc-cache -f \
     && rm -f /tmp/worker-requirements.txt \
     && rm -rf /var/lib/apt/lists/*
@@ -33,9 +35,15 @@ ENV NODE_ENV=production \
     FFPROBE_PATH=ffprobe \
     YTDLP_PATH=yt-dlp \
     PYTHON_PATH=python3 \
+    HF_HOME=/opt/clipforge/huggingface \
+    WHISPER_MODEL=${WHISPER_MODEL} \
     WHISPER_DEVICE=cpu \
     WHISPER_COMPUTE_TYPE=int8 \
     WORKER_TEMP_DIR=/tmp/clipforge
+
+RUN mkdir -p "${HF_HOME}" "${WORKER_TEMP_DIR}" \
+    && python3 -c "import os; from faster_whisper import WhisperModel; WhisperModel(os.environ['WHISPER_MODEL'], device='cpu', compute_type='int8')" \
+    && chown -R node:node /opt/clipforge "${WORKER_TEMP_DIR}"
 
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./package.json
@@ -46,5 +54,7 @@ COPY --from=build --chown=node:node /app/apps/worker/package.json ./apps/worker/
 COPY --from=build --chown=node:node /app/packages ./packages
 
 USER node
+HEALTHCHECK --interval=30s --timeout=12s --start-period=90s --retries=3 \
+    CMD ["node", "apps/worker/dist/healthcheck.js"]
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/worker/dist/index.js"]

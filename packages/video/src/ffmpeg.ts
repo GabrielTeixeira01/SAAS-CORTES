@@ -1,4 +1,4 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { access, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -95,6 +95,82 @@ export function resolveRenderFilter(
   ].join(",");
 }
 
+export function assertOutputDimensions(
+  probe: MediaProbe,
+  expectedWidth: number,
+  expectedHeight: number,
+): void {
+  if (!probe.hasVideo) throw new Error("Rendered output has no video stream");
+  if (probe.width !== expectedWidth || probe.height !== expectedHeight) {
+    throw new Error(
+      `Rendered output dimensions ${probe.width}x${probe.height} do not match ${expectedWidth}x${expectedHeight}`,
+    );
+  }
+}
+
+export interface RenderVideoEffects {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  vignette: boolean;
+  fadeInSeconds: number;
+  fadeOutSeconds: number;
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+export function resolveVideoEffectsFilters(
+  effects: RenderVideoEffects | undefined,
+  durationSeconds: number,
+): string[] {
+  if (!effects) return [];
+
+  const filters: string[] = [];
+  const brightness = clamp(effects.brightness, -0.25, 0.25);
+  const contrast = clamp(effects.contrast, 0.5, 1.5);
+  const saturation = clamp(effects.saturation, 0, 2);
+  if (brightness !== 0 || contrast !== 1 || saturation !== 1) {
+    filters.push(
+      `eq=brightness=${brightness.toFixed(3)}:contrast=${contrast.toFixed(3)}:saturation=${saturation.toFixed(3)}`,
+    );
+  }
+  if (effects.vignette) filters.push("vignette=PI/5");
+
+  const fadeIn = clamp(effects.fadeInSeconds, 0, Math.min(2, durationSeconds / 2));
+  const fadeOut = clamp(effects.fadeOutSeconds, 0, Math.min(2, durationSeconds / 2));
+  if (fadeIn > 0) filters.push(`fade=t=in:st=0:d=${fadeIn.toFixed(3)}`);
+  if (fadeOut > 0) {
+    filters.push(
+      `fade=t=out:st=${Math.max(0, durationSeconds - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`,
+    );
+  }
+  return filters;
+}
+
+export function resolveAudioMixFilter(input: {
+  durationSeconds: number;
+  musicVolume: number;
+  ducking: boolean;
+  musicSelectionDurationSeconds?: number;
+}): string {
+  // The editor previews the background track on a 0-50% mix scale, where
+  // 50% represents full music gain. Apply that same curve to the exported
+  // audio so the rendered result matches what the user heard in the editor.
+  const volume = Math.min(1, Math.max(0, input.musicVolume * 2.5));
+  const fadeOutStart = Math.max(0, input.durationSeconds - 0.8);
+  const selectionDuration = input.musicSelectionDurationSeconds;
+  const musicSource = selectionDuration === undefined
+    ? "aresample=async=1:first_pts=0,loudnorm=I=-16:LRA=7:TP=-1.5"
+    : `aresample=48000,atrim=duration=${selectionDuration.toFixed(3)},asetpts=PTS-STARTPTS,loudnorm=I=-16:LRA=7:TP=-1.5,aloop=loop=-1:size=${Math.max(1, Math.ceil(selectionDuration * 48_000))}`;
+  const music = `[1:a:0]${musicSource},volume=${volume.toFixed(3)},afade=t=in:st=0:d=0.35,afade=t=out:st=${fadeOutStart.toFixed(3)}:d=0.8[music]`;
+  if (!input.ducking) {
+    return `[0:a:0]aresample=async=1:first_pts=0[voice];${music};[voice][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mixed]`;
+  }
+  return `[0:a:0]aresample=async=1:first_pts=0,asplit=2[voice][sidechain];${music};[music][sidechain]sidechaincompress=threshold=0.04:ratio=5:attack=20:release=400[ducked];[voice][ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mixed]`;
+}
+
 export interface VideoToolsOptions {
   ffmpegPath?: string;
   ffprobePath?: string;
@@ -103,6 +179,11 @@ export interface VideoToolsOptions {
 }
 
 const defaultFontsDirectory = fileURLToPath(new URL("../assets/fonts", import.meta.url));
+const requiredCaptionFontFiles = [
+  "Montserrat-Black.ttf",
+  "Montserrat-Variable.ttf",
+  "Roboto-Variable.ttf",
+] as const;
 
 export class VideoTools {
   private readonly ffmpegPath: string;
@@ -121,6 +202,13 @@ export class VideoTools {
     await Promise.all([
       this.runner(this.ffmpegPath, ["-version"], { timeoutMs: 15_000 }),
       this.runner(this.ffprobePath, ["-version"], { timeoutMs: 15_000 }),
+      ...requiredCaptionFontFiles.map(async (filename) => {
+        try {
+          await access(path.join(this.fontsDirectory, filename));
+        } catch (error) {
+          throw new Error(`Required caption font is missing: ${filename}`, { cause: error });
+        }
+      }),
     ]);
   }
 
@@ -137,11 +225,23 @@ export class VideoTools {
     inputPath: string;
     outputDirectory: string;
     chunkSeconds?: number;
+    startSeconds?: number;
+    durationSeconds?: number;
     signal?: AbortSignal;
   }): Promise<AudioChunk[]> {
     const chunkSeconds = input.chunkSeconds ?? 900;
     if (!Number.isFinite(chunkSeconds) || chunkSeconds < 60) {
       throw new Error("chunkSeconds must be at least 60 seconds");
+    }
+    const startSeconds = input.startSeconds ?? 0;
+    if (!Number.isFinite(startSeconds) || startSeconds < 0) {
+      throw new Error("startSeconds must be zero or greater");
+    }
+    if (
+      input.durationSeconds !== undefined &&
+      (!Number.isFinite(input.durationSeconds) || input.durationSeconds <= 0)
+    ) {
+      throw new Error("durationSeconds must be positive");
     }
 
     await mkdir(input.outputDirectory, { recursive: true });
@@ -154,8 +254,12 @@ export class VideoTools {
         "error",
         "-nostdin",
         "-y",
+        ...(startSeconds > 0 ? ["-ss", startSeconds.toFixed(3)] : []),
         "-i",
         input.inputPath,
+        ...(input.durationSeconds !== undefined
+          ? ["-t", input.durationSeconds.toFixed(3)]
+          : []),
         "-map",
         "0:a:0",
         "-vn",
@@ -190,7 +294,7 @@ export class VideoTools {
         return {
           path: chunkPath,
           index,
-          offsetSeconds: index * chunkSeconds,
+          offsetSeconds: startSeconds + index * chunkSeconds,
           durationSeconds: probe.durationSeconds,
         };
       }),
@@ -200,13 +304,19 @@ export class VideoTools {
   async renderVerticalClip(input: {
     inputPath: string;
     outputPath: string;
-    subtitlePath: string;
+    subtitlePath?: string;
     startSeconds: number;
     endSeconds: number;
     width?: number;
     height?: number;
     crf?: number;
     preset?: string;
+    musicPath?: string;
+    musicVolume?: number;
+    musicStartSeconds?: number;
+    musicEndSeconds?: number | null;
+    musicDucking?: boolean;
+    effects?: RenderVideoEffects;
     signal?: AbortSignal;
     onProgress?: (ratio: number) => void;
   }): Promise<void> {
@@ -219,14 +329,54 @@ export class VideoTools {
       input.width ?? DEFAULT_VERTICAL_WIDTH,
       input.height ?? DEFAULT_VERTICAL_HEIGHT,
     );
-    const subtitle = escapeFfmpegFilterPath(path.resolve(input.subtitlePath));
     const fontsDirectory = escapeFfmpegFilterPath(path.resolve(this.fontsDirectory));
     const filter = [
       resolveRenderFilter(width, height),
-      `ass=filename=${subtitle}:fontsdir=${fontsDirectory}`,
+      ...resolveVideoEffectsFilters(input.effects, duration),
+      ...(input.subtitlePath
+        ? [`ass=filename=${escapeFfmpegFilterPath(path.resolve(input.subtitlePath))}:fontsdir=${fontsDirectory}`]
+        : []),
     ].join(",");
 
     let progressBuffer = "";
+    const musicStartSeconds = Math.max(0, input.musicStartSeconds ?? 0);
+    const musicEndSeconds = input.musicEndSeconds ?? null;
+    const musicSelectionDurationSeconds = musicEndSeconds === null
+      ? undefined
+      : Math.max(0.001, musicEndSeconds - musicStartSeconds);
+    const musicInput = input.musicPath
+      ? musicSelectionDurationSeconds === undefined
+        ? [
+            "-stream_loop",
+            "-1",
+            "-ss",
+            musicStartSeconds.toFixed(3),
+            "-i",
+            input.musicPath,
+          ]
+        : [
+            "-ss",
+            musicStartSeconds.toFixed(3),
+            "-i",
+            input.musicPath,
+          ]
+      : [];
+    const audioOutput = input.musicPath
+      ? [
+          "-filter_complex",
+          resolveAudioMixFilter({
+            durationSeconds: duration,
+            musicVolume: input.musicVolume ?? 0.15,
+            ducking: input.musicDucking ?? true,
+            ...(musicSelectionDurationSeconds === undefined
+              ? {}
+              : { musicSelectionDurationSeconds }),
+          }),
+          "-map",
+          "[mixed]",
+        ]
+      : ["-map", "0:a:0?"];
+
     await this.runner(
       this.ffmpegPath,
       [
@@ -239,12 +389,12 @@ export class VideoTools {
         input.startSeconds.toFixed(3),
         "-i",
         input.inputPath,
+        ...musicInput,
         "-t",
         duration.toFixed(3),
         "-map",
         "0:v:0",
-        "-map",
-        "0:a:0?",
+        ...audioOutput,
         "-vf",
         filter,
         "-c:v",

@@ -3,6 +3,8 @@ import { z } from "zod";
 export const apiErrorCodeSchema = z.enum([
   "BAD_REQUEST",
   "UNAUTHORIZED",
+  "EMAIL_NOT_VERIFIED",
+  "EMAIL_DELIVERY_FAILED",
   "FORBIDDEN",
   "NOT_FOUND",
   "CONFLICT",
@@ -14,6 +16,7 @@ export const apiErrorCodeSchema = z.enum([
   "QUEUE_ERROR",
   "RATE_LIMITED",
   "USAGE_LIMIT_EXCEEDED",
+  "INSUFFICIENT_CREDITS",
   "INTERNAL_ERROR",
 ]);
 

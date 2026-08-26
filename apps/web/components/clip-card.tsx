@@ -1,20 +1,36 @@
 "use client";
 
 import {
+  Check,
   Download,
   Edit,
+  ExternalLink,
   Heart,
+  Instagram,
   LoaderCircle,
   MoreHorizontal,
+  Music2,
   Play,
   RotateCcw,
+  Share2,
   Sparkles,
+  Smartphone,
+  X,
+  Youtube,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiClient } from "@/lib/api";
 import { isJobComplete, isJobFailed } from "@/lib/format";
-import type { Clip, SubtitleStyle } from "@/lib/types";
+import type {
+  BackgroundMusic,
+  BackgroundMusicDraft,
+  CaptionSelection,
+  Clip,
+  SubtitleStyle,
+} from "@/lib/types";
+import { CaptionPresetPicker } from "./caption-preset-picker";
+import { MusicPicker } from "./music-picker";
 
 const defaultStyle: SubtitleStyle = {
   fontFamily: "Montserrat Black",
@@ -28,9 +44,10 @@ const defaultStyle: SubtitleStyle = {
 
 type Props = {
   clip: Clip;
-  index: number;
   durationMs: number;
   api: ApiClient;
+  editing: boolean;
+  onEditingChange(editing: boolean): void;
   onUpdated(): Promise<void>;
 };
 
@@ -41,20 +58,56 @@ function formatTimeCode(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
-  const [expanded, setExpanded] = useState(false);
+function greatestCommonDivisor(first: number, second: number): number {
+  let left = Math.max(1, Math.round(first));
+  let right = Math.max(1, Math.round(second));
+
+  while (right !== 0) {
+    const remainder = left % right;
+    left = right;
+    right = remainder;
+  }
+
+  return left;
+}
+
+function formatAspectRatio(width: number, height: number): string {
+  const divisor = greatestCommonDivisor(width, height);
+  const ratioWidth = Math.round(width / divisor);
+  const ratioHeight = Math.round(height / divisor);
+
+  return ratioWidth <= 100 && ratioHeight <= 100
+    ? `${ratioWidth}:${ratioHeight}`
+    : `${Math.round((width / height) * 100) / 100}:1`;
+}
+
+export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUpdated }: Props) {
   const [startMs, setStartMs] = useState(clip.startMs);
   const [endMs, setEndMs] = useState(clip.endMs);
   const [style, setStyle] = useState<SubtitleStyle>({ ...defaultStyle, ...clip.subtitleStyle });
+  const [backgroundMusic, setBackgroundMusic] = useState<BackgroundMusicDraft | null>(
+    clip.backgroundMusic ?? null,
+  );
+  const [musicPreviewStopSignal, setMusicPreviewStopSignal] = useState(0);
+  const [captions, setCaptions] = useState<CaptionSelection>(
+    clip.captions ?? { enabled: true, presetId: "KARAOKE" },
+  );
   const [previewUrl, setPreviewUrl] = useState<string>();
-  const [busy, setBusy] = useState<"preview" | "export" | "download">();
+  const [busy, setBusy] = useState<"preview" | "export" | "download" | "rename" | "share">();
   const [message, setMessage] = useState<string>();
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(clip.title);
   const [liked, setLiked] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const shareMenuRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const maxDuration = Math.max(durationMs, clip.endMs, 1);
   const duration = endMs - startMs;
   const validRange = duration >= 5_000 && duration <= 180_000 && endMs <= maxDuration;
+  const outputWidth = clip.output?.width ?? 1080;
+  const outputHeight = clip.output?.height ?? 1920;
+  const outputAspect = formatAspectRatio(outputWidth, outputHeight);
 
   const rangeFill = useMemo(
     () => ({
@@ -64,8 +117,8 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
     [endMs, maxDuration, startMs],
   );
 
-  async function ensurePreview(showLoading = true) {
-    if (previewUrl) return previewUrl;
+  async function ensurePreview(showLoading = true, forceRefresh = false) {
+    if (previewUrl && !forceRefresh) return previewUrl;
     if (showLoading) setBusy("preview");
     setMessage(undefined);
     try {
@@ -82,22 +135,24 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void ensurePreview(false);
-    // Load each generated clip preview as soon as it appears in the gallery.
+    void ensurePreview(false, true);
+    // Load every newly rendered revision instead of keeping the previous signed URL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clip.id]);
+  }, [clip.id, clip.output?.renderedAt]);
 
   useEffect(() => {
-    if (!moreMenuOpen) return;
+    if (!moreMenuOpen && !shareMenuOpen) return;
 
     function closeMenu(event: MouseEvent) {
-      if (!moreMenuRef.current?.contains(event.target as Node)) {
-        setMoreMenuOpen(false);
-      }
+      if (!shareMenuRef.current?.contains(event.target as Node)) setShareMenuOpen(false);
+      if (!moreMenuRef.current?.contains(event.target as Node)) setMoreMenuOpen(false);
     }
 
     function closeMenuWithEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setMoreMenuOpen(false);
+      if (event.key === "Escape") {
+        setShareMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
     }
 
     document.addEventListener("mousedown", closeMenu);
@@ -106,23 +161,53 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
       document.removeEventListener("mousedown", closeMenu);
       document.removeEventListener("keydown", closeMenuWithEscape);
     };
-  }, [moreMenuOpen]);
+  }, [moreMenuOpen, shareMenuOpen]);
 
   async function exportClip() {
     if (!validRange) return;
+    setMusicPreviewStopSignal((current) => current + 1);
     setBusy("export");
     setMessage("Salvando ajustes…");
     try {
-      await api.updateClip(clip.id, { startMs, endMs, subtitleStyle: style });
+      let resolvedMusic: BackgroundMusic | null =
+        backgroundMusic?.source === "UPLOAD" ? backgroundMusic : null;
+
+      if (backgroundMusic && backgroundMusic.source !== "UPLOAD") {
+        setMessage("Enviando música…");
+        const musicFile = backgroundMusic.file;
+        const ticket = await api.createMusicUpload(clip.projectId, musicFile);
+        await api.uploadMusicFile(ticket, musicFile);
+        resolvedMusic = {
+          source: "UPLOAD",
+          storageKey: ticket.storageKey,
+          filename: ticket.filename,
+          volume: backgroundMusic.volume,
+          startSeconds: backgroundMusic.startSeconds,
+          endSeconds: backgroundMusic.endSeconds,
+          durationSeconds: backgroundMusic.durationSeconds,
+          ducking: backgroundMusic.ducking,
+        };
+        setBackgroundMusic(resolvedMusic);
+      }
+
+      await api.updateClip(clip.id, {
+        startMs,
+        endMs,
+        subtitleStyle: style,
+        backgroundMusic: resolvedMusic,
+        captions,
+      });
       const job = await api.exportClip(clip.id);
       setMessage("Renderizando uma nova versão…");
+
       for (let attempt = 0; attempt < 180; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 2_000));
         const current = await api.getJob(job.id);
         if (isJobComplete(current.status)) {
           setPreviewUrl(undefined);
-          setMessage("Nova versão pronta.");
+          setMessage(resolvedMusic ? "Nova versão pronta com música." : "Nova versão pronta.");
           await onUpdated();
+          onEditingChange(false);
           return;
         }
         if (isJobFailed(current.status)) {
@@ -130,6 +215,7 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
         }
         setMessage(`Renderizando… ${current.progress}%`);
       }
+
       throw new Error("A exportação continua em segundo plano. Atualize em alguns minutos.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível exportar o clipe.");
@@ -138,18 +224,87 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
     }
   }
 
-  async function download() {
+  async function download(): Promise<boolean> {
     setBusy("download");
     setMessage(undefined);
     try {
       const url = await api.getDownloadUrl(clip.id);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${clip.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "clip"}.mp4`;
+      anchor.download = clipFilename();
       anchor.rel = "noopener";
       anchor.click();
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível baixar o clipe.");
+      return false;
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  function clipFilename(): string {
+    return `${clip.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "clip"}.mp4`;
+  }
+
+  async function downloadForPublishing(platform: "Instagram" | "TikTok" | "YouTube") {
+    const destinations = {
+      Instagram: "https://www.instagram.com/",
+      TikTok: "https://www.tiktok.com/upload",
+      YouTube: "https://www.youtube.com/upload",
+    } as const;
+
+    setShareMenuOpen(false);
+    window.open(destinations[platform], "_blank", "noopener,noreferrer");
+    const downloaded = await download();
+    if (downloaded) {
+      setMessage(`Clipe baixado. Selecione ${clipFilename()} na tela de publicação do ${platform}.`);
+    }
+  }
+
+  async function shareFromDevice() {
+    setBusy("share");
+    setMessage(undefined);
+    try {
+      const file = await api.getShareFile(clip.id, clipFilename());
+      const shareData = {
+        files: [file],
+        title: clip.title,
+        text: clip.title,
+      };
+
+      if (typeof navigator.share !== "function" || !navigator.canShare?.(shareData)) {
+        throw new Error("O compartilhamento direto está disponível em celulares compatíveis. Use uma das opções abaixo neste dispositivo.");
+      }
+
+      await navigator.share(shareData);
+      setShareMenuOpen(false);
+      setMessage("Clipe enviado para compartilhamento.");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setMessage(error instanceof Error ? error.message : "Não foi possível compartilhar o clipe.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function saveTitle() {
+    const title = titleDraft.trim();
+    if (!title || title === clip.title) {
+      setTitleDraft(clip.title);
+      setRenaming(false);
+      return;
+    }
+
+    setBusy("rename");
+    setMessage(undefined);
+    try {
+      await api.renameClip(clip.id, title);
+      await onUpdated();
+      setRenaming(false);
+      setMessage("Nome atualizado.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível alterar o nome.");
     } finally {
       setBusy(undefined);
     }
@@ -159,31 +314,41 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
     setStartMs(clip.startMs);
     setEndMs(clip.endMs);
     setStyle({ ...defaultStyle, ...clip.subtitleStyle });
-    setExpanded(true);
+    setBackgroundMusic(clip.backgroundMusic ?? null);
+    setCaptions(clip.captions ?? { enabled: true, presetId: "KARAOKE" });
+    onEditingChange(true);
     setMoreMenuOpen(false);
   }
 
   return (
-    <article className="opus-clip-card">
-      {/* Thumbnail 9:16 */}
-      <div className="opus-clip-thumb" onClick={() => void ensurePreview()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") void ensurePreview(); }}>
-        {/* Timecodes at top */}
+    <article className={`opus-clip-card ${shareMenuOpen ? "sharing" : ""}`}>
+      <div
+        className="opus-clip-thumb"
+        style={{ aspectRatio: `${outputWidth} / ${outputHeight}` }}
+        onClick={() => void ensurePreview()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") void ensurePreview();
+        }}
+      >
         <div className="opus-clip-timecodes">
           <span>{formatTimeCode(clip.startMs)}</span>
           <span>{formatTimeCode(clip.endMs)}</span>
         </div>
 
-        {/* Like button */}
         <button
           type="button"
           className={`opus-clip-like ${liked ? "liked" : ""}`}
-          onClick={(e) => { e.stopPropagation(); setLiked(!liked); }}
+          onClick={(event) => {
+            event.stopPropagation();
+            setLiked(!liked);
+          }}
           aria-label="Favoritar"
         >
           <Heart size={14} fill={liked ? "#ef4444" : "none"} />
         </button>
 
-        {/* Video or Play Button */}
         {previewUrl ? (
           <video
             src={previewUrl}
@@ -192,11 +357,10 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
             disablePictureInPicture
             disableRemotePlayback
             playsInline
-            muted
             preload="auto"
             style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0, zIndex: 3 }}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.preventDefault()}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.preventDefault()}
             onLoadedMetadata={(event) => {
               const preview = event.currentTarget;
               if (Number.isFinite(preview.duration) && preview.duration > 1) {
@@ -208,7 +372,10 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
           <button
             type="button"
             className="opus-clip-play"
-            onClick={(e) => { e.stopPropagation(); void ensurePreview(); }}
+            onClick={(event) => {
+              event.stopPropagation();
+              void ensurePreview();
+            }}
             disabled={busy === "preview"}
           >
             {busy === "preview" ? <LoaderCircle className="spin" size={20} /> : <Play fill="currentColor" size={20} style={{ marginLeft: 2 }} />}
@@ -216,13 +383,70 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
         )}
       </div>
 
-      {/* Action Icons Row */}
       <div className="opus-clip-actions">
         <button type="button" onClick={() => void download()} disabled={Boolean(busy)} title="Baixar">
           {busy === "download" ? <LoaderCircle className="spin" size={14} /> : <Download size={14} />}
         </button>
-        <button type="button" onClick={() => setExpanded((v) => !v)} title="Editar">
-          <Edit size={14} />
+        <div className="opus-clip-share-wrap" ref={shareMenuRef}>
+          <button
+            type="button"
+            title="Compartilhar"
+            aria-label="Compartilhar clipe"
+            aria-haspopup="dialog"
+            aria-expanded={shareMenuOpen}
+            disabled={Boolean(busy)}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setShareMenuOpen((open) => !open);
+            }}
+          >
+            {busy === "share" ? <LoaderCircle className="spin" size={14} /> : <Share2 size={14} />}
+          </button>
+          {shareMenuOpen ? (
+            <div className="opus-share-menu" role="dialog" aria-label="Compartilhar clipe">
+              <div className="opus-share-heading">
+                <strong>Compartilhar clipe</strong>
+                <small>Publique o MP4 nas suas redes</small>
+              </div>
+              <button
+                type="button"
+                className="opus-share-device"
+                onClick={() => void shareFromDevice()}
+                disabled={Boolean(busy)}
+              >
+                <span className="opus-share-icon opus-share-icon-device"><Smartphone size={17} /></span>
+                <span><strong>Compartilhar pelo celular</strong><small>Instagram, TikTok, YouTube e mais</small></span>
+                <Share2 size={14} />
+              </button>
+              <div className="opus-share-divider"><span>ou preparar para publicar</span></div>
+              <div className="opus-share-platforms">
+                <button type="button" onClick={() => void downloadForPublishing("Instagram")}>
+                  <span className="opus-share-icon opus-share-icon-instagram"><Instagram size={17} /></span>
+                  <span>Instagram</span>
+                  <ExternalLink size={12} />
+                </button>
+                <button type="button" onClick={() => void downloadForPublishing("TikTok")}>
+                  <span className="opus-share-icon opus-share-icon-tiktok"><Music2 size={17} /></span>
+                  <span>TikTok</span>
+                  <ExternalLink size={12} />
+                </button>
+                <button type="button" onClick={() => void downloadForPublishing("YouTube")}>
+                  <span className="opus-share-icon opus-share-icon-youtube"><Youtube size={17} /></span>
+                  <span>YouTube</span>
+                  <ExternalLink size={12} />
+                </button>
+              </div>
+              <p className="opus-share-note">No computador, o clipe é baixado e a tela de publicação é aberta.</p>
+            </div>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          onClick={() => onEditingChange(!editing)}
+          title={editing ? "Fechar editor" : "Editar"}
+          aria-pressed={editing}
+        >
+          {editing ? <X size={14} /> : <Edit size={14} />}
         </button>
         <div className="opus-clip-more-wrap" ref={moreMenuRef}>
           <button
@@ -231,7 +455,10 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
             title="Mais opções"
             aria-haspopup="menu"
             aria-expanded={moreMenuOpen}
-            onClick={() => setMoreMenuOpen((open) => !open)}
+            onClick={() => {
+              setShareMenuOpen(false);
+              setMoreMenuOpen((open) => !open);
+            }}
           >
             <MoreHorizontal size={14} />
           </button>
@@ -255,12 +482,25 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
                 className="opus-clip-menu-item"
                 role="menuitem"
                 onClick={() => {
-                  setExpanded(true);
+                  onEditingChange(true);
                   setMoreMenuOpen(false);
                 }}
               >
                 <Edit size={14} />
-                Abrir ajustes
+                Editar clipe
+              </button>
+              <button
+                type="button"
+                className="opus-clip-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setTitleDraft(clip.title);
+                  setRenaming(true);
+                  setMoreMenuOpen(false);
+                }}
+              >
+                <Edit size={14} />
+                Renomear vídeo
               </button>
               <button
                 type="button"
@@ -276,31 +516,63 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
         </div>
       </div>
 
-      {/* Title */}
       <div className="opus-clip-info">
-        <h3>{clip.title}</h3>
+        <div className="opus-clip-format" title={`Resolução do clipe: ${outputWidth} × ${outputHeight}`}>
+          <span>{outputAspect}</span>
+          <small>{outputWidth} × {outputHeight}</small>
+        </div>
+        {renaming ? (
+          <div className="opus-clip-title-editor">
+            <input
+              autoFocus
+              value={titleDraft}
+              maxLength={180}
+              aria-label="Nome do vídeo"
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void saveTitle();
+                if (event.key === "Escape") {
+                  setTitleDraft(clip.title);
+                  setRenaming(false);
+                }
+              }}
+            />
+            <button type="button" onClick={() => void saveTitle()} disabled={!titleDraft.trim() || busy === "rename"} title="Salvar nome">
+              {busy === "rename" ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />}
+            </button>
+            <button type="button" onClick={() => { setTitleDraft(clip.title); setRenaming(false); }} disabled={busy === "rename"} title="Cancelar">
+              <X size={13} />
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="opus-clip-title" onClick={() => { setTitleDraft(clip.title); setRenaming(true); }} title="Clique para renomear">
+            <h3>{clip.title}</h3>
+            <Edit size={12} />
+          </button>
+        )}
       </div>
 
-      {/* Status message */}
       {message ? <p className="opus-clip-message">{message}</p> : null}
 
-      {/* Fine-Tuning Drawer */}
-      {expanded ? (
+      {editing ? (
         <div className="opus-clip-editor">
           <div className="editor-heading" style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px" }}>
-            <strong style={{ fontSize: "12px" }}>Ajuste fino</strong>
+            <div className="editor-heading-title">
+              <strong style={{ fontSize: "12px" }}>Editar clipe</strong>
+              <span>{outputAspect} · {outputWidth} × {outputHeight}</span>
+            </div>
             <div className="editor-heading-actions" style={{ display: "flex", gap: "8px" }}>
-              <button type="button" style={{ fontSize: "10px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer" }} onClick={() => setStyle({ ...defaultStyle })}>
+              <button
+                type="button"
+                style={{ fontSize: "10px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer" }}
+                onClick={() => setStyle({ ...defaultStyle })}
+              >
                 <Sparkles size={11} /> Estilo dinâmico
               </button>
               <button
                 type="button"
                 style={{ fontSize: "10px", color: "var(--muted)", background: "none", border: "none", cursor: "pointer" }}
-                onClick={() => {
-                  setStartMs(clip.startMs);
-                  setEndMs(clip.endMs);
-                  setStyle({ ...defaultStyle, ...clip.subtitleStyle });
-                }}
+                onClick={restoreAdjustments}
               >
                 <RotateCcw size={11} /> Restaurar
               </button>
@@ -332,45 +604,120 @@ export function ClipCard({ clip, durationMs, api, onUpdated }: Props) {
           <div className="time-input-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
             <label style={{ fontSize: "10px", color: "var(--muted)" }}>
               Início (s)
-              <input type="number" min={0} step={0.1} value={(startMs / 1000).toFixed(1)} onChange={(event) => setStartMs(Number(event.target.value) * 1000)} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }} />
+              <input
+                type="number"
+                min={0}
+                step={0.1}
+                value={(startMs / 1000).toFixed(1)}
+                onChange={(event) => setStartMs(Number(event.target.value) * 1000)}
+                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }}
+              />
             </label>
             <label style={{ fontSize: "10px", color: "var(--muted)" }}>
               Fim (s)
-              <input type="number" min={0} step={0.1} value={(endMs / 1000).toFixed(1)} onChange={(event) => setEndMs(Number(event.target.value) * 1000)} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }} />
+              <input
+                type="number"
+                min={0}
+                step={0.1}
+                value={(endMs / 1000).toFixed(1)}
+                onChange={(event) => setEndMs(Number(event.target.value) * 1000)}
+                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }}
+              />
             </label>
           </div>
 
-          <div className="style-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
-            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
-              Fonte
-              <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
-                <option value="Montserrat Black">Montserrat Black</option>
-                <option value="Montserrat">Montserrat</option>
-                <option>Roboto</option>
-              </select>
-            </label>
-            <label style={{ fontSize: "10px", color: "var(--muted)" }}>
-              Posição
-              <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
-                <option value="TOP">Topo</option>
-                <option value="CENTER">Centro</option>
-                <option value="BOTTOM">Base</option>
-              </select>
-            </label>
-            <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
-              Texto
-              <input type="color" value={style.primaryColor} onChange={(event) => setStyle({ ...style, primaryColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
-            </label>
-            <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
-              Destaque
-              <input type="color" value={style.highlightColor} onChange={(event) => setStyle({ ...style, highlightColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
-            </label>
+          <div className="clip-caption-editor">
+            <CaptionPresetPicker
+              compact
+              value={captions}
+              onSelect={(selection, presetStyle) => {
+                setCaptions(selection);
+                if (presetStyle) setStyle(presetStyle);
+              }}
+            />
+          </div>
+
+          {captions.enabled ? (
+            <div className="style-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
+              <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+                Fonte
+                <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                  <option value="Montserrat Black">Montserrat Black</option>
+                  <option value="Montserrat">Montserrat</option>
+                  <option>Roboto</option>
+                </select>
+              </label>
+              <label style={{ fontSize: "10px", color: "var(--muted)" }}>
+                Posição
+                <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                  <option value="TOP">Topo</option>
+                  <option value="CENTER">Centro</option>
+                  <option value="BOTTOM">Base</option>
+                </select>
+              </label>
+              <label className="caption-size-control">
+                <span className="caption-size-heading">
+                  <span>Tamanho da legenda</span>
+                  <strong>{style.fontSize} px</strong>
+                </span>
+                <span className="caption-size-fields">
+                  <input
+                    aria-label="Tamanho da legenda"
+                    type="range"
+                    min={24}
+                    max={96}
+                    step={2}
+                    value={style.fontSize}
+                    onChange={(event) => setStyle((current) => ({ ...current, fontSize: Number(event.target.value) }))}
+                  />
+                  <input
+                    aria-label="Tamanho da legenda em pixels"
+                    type="number"
+                    min={24}
+                    max={96}
+                    step={1}
+                    value={style.fontSize}
+                    onChange={(event) => {
+                      const nextSize = Number(event.target.value);
+
+                      if (Number.isFinite(nextSize)) {
+                        setStyle((current) => ({
+                          ...current,
+                          fontSize: Math.min(96, Math.max(24, Math.round(nextSize))),
+                        }));
+                      }
+                    }}
+                  />
+                </span>
+              </label>
+              <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
+                Texto
+                <input type="color" value={style.primaryColor} onChange={(event) => setStyle({ ...style, primaryColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
+              </label>
+              <label className="color-label" style={{ fontSize: "10px", color: "var(--muted)" }}>
+                Destaque
+                <input type="color" value={style.highlightColor} onChange={(event) => setStyle({ ...style, highlightColor: event.target.value })} style={{ width: "100%", height: "28px", borderRadius: "4px", border: "none", cursor: "pointer" }} />
+              </label>
+            </div>
+          ) : null}
+
+          <div className="clip-music-editor">
+            <div className="clip-music-heading">
+              <strong>Música de fundo</strong>
+              <small>Escolha uma faixa, defina o trecho e ajuste a mixagem.</small>
+            </div>
+            <MusicPicker
+              compact
+              value={backgroundMusic}
+              onChange={setBackgroundMusic}
+              stopPreviewSignal={musicPreviewStopSignal}
+            />
           </div>
 
           {!validRange ? <p className="field-error" style={{ color: "#ef4444", fontSize: "10px" }}>O trecho precisa ter entre 5 e 180 segundos.</p> : null}
           <button className="button button-primary button-full" type="button" disabled={!validRange || Boolean(busy)} onClick={() => void exportClip()} style={{ marginTop: "10px" }}>
             {busy === "export" ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
-            Salvar e Renderizar
+            Salvar e renderizar
           </button>
         </div>
       ) : null}

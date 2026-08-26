@@ -17,9 +17,11 @@ API e worker usam a mesma imagem base Node, mas comandos e escala diferentes. O 
 ## Variáveis por serviço
 
 - web: `NEXT_PUBLIC_API_URL`, chaves públicas do Clerk;
-- API: `DATABASE_URL`, `REDIS_URL`, R2, Clerk, Stripe e origens CORS;
-- worker: `DATABASE_URL`, `REDIS_URL`, R2, `OLLAMA_API_KEY`, opções faster-whisper e FFmpeg;
+- API: `DATABASE_URL`, `REDIS_URL`, R2, Clerk, Stripe e origens CORS; com autenticação local, configure também `EMAIL_PROVIDER`, `EMAIL_FROM`, `EMAIL_REPLY_TO` e as credenciais do provedor (`GMAIL_USER`/`GMAIL_APP_PASSWORD` ou `RESEND_API_KEY`) para confirmação, recuperação e boas-vindas;
+- worker: `DATABASE_URL`, `REDIS_URL`, R2, `OLLAMA_API_KEY`, opções faster-whisper e FFmpeg; para o aviso de projeto pronto, configure também `WEB_URL`, `EMAIL_NOTIFICATIONS_ENABLED=true`, `EMAIL_PROVIDER`, `EMAIL_FROM` e, opcionalmente, `EMAIL_REPLY_TO`. Com Resend, adicione `RESEND_API_KEY`; com Gmail, adicione `GMAIL_USER` e `GMAIL_APP_PASSWORD`;
 - nunca exponha secrets de IA, R2, Stripe ou banco com prefixo `NEXT_PUBLIC_`.
+
+Arquivos `.env.production` locais não são carregados automaticamente pelos containers. Cadastre esses valores como variáveis protegidas no serviço de deploy do worker e reinicie o processo depois de alterá-los.
 
 Rode `npm run db:generate` no build e `npm run db:deploy` uma única vez por release antes de trocar tráfego. Não execute `prisma migrate dev` em produção.
 
@@ -41,13 +43,13 @@ No perfil padrão, transcrição e encode disputam CPU: use um worker com pelo m
 
 - log JSON com `jobId`, `videoId`, `clipId`, estágio, tentativa e duração;
 - métricas de fila: waiting, active, failed, stalled e idade do job mais antigo;
-- métricas de produto: minutos recebidos, minutos faturados, clips por vídeo e taxa de falha por estágio;
+- métricas de produto: créditos debitados, segundos selecionados, clips por vídeo e taxa de falha por estágio;
 - alertas para jobs stalled, quota de disco temporário, erros 5xx e aumento de falhas de IA;
 - endpoint de saúde superficial na API e readiness do worker verificando banco, Redis, FFmpeg e storage.
 
 ## Segurança operacional
 
-Mantenha `AUTH_MODE=clerk` em produção, valide ownership em toda leitura/escrita, bloqueie hosts privados na ingestão por URL e revalide redirects/DNS no downloader. Use limites de duração e bytes antes de executar a transcrição/análise, rate limit por usuário e reservas atômicas de minutos para impedir consumo concorrente acima do plano.
+Mantenha `AUTH_MODE=clerk` em produção, valide ownership em toda leitura/escrita, bloqueie hosts privados na ingestão por URL e revalide redirects/DNS no downloader. Use limites de duração e bytes antes de executar a transcrição/análise, rate limit por usuário e débitos atômicos de créditos para impedir consumo concorrente acima do saldo.
 
 Configure também uma regra de lifecycle no R2 para remover uploads sem conclusão após 24 horas. A API limita uploads pendentes e jobs ativos por usuário, mas o lifecycle é a barreira durável contra objetos órfãos quando um browser abandona o envio.
 

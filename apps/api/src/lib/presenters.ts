@@ -1,4 +1,9 @@
 import type { Clip, ProcessingJob, Project, Video } from "@clipforge/database";
+import {
+  DEFAULT_VIDEO_EFFECTS,
+  captionPresetIdSchema,
+  videoEffectsSchema,
+} from "@clipforge/shared";
 
 export function presentProject(
   project: Project & { _count?: { videos: number; clips: number } },
@@ -19,6 +24,7 @@ export function presentVideo(video: Video) {
     id: video.id,
     projectId: video.projectId,
     sourceType: video.sourceType,
+    sourceUrl: video.sourceUrl,
     status: video.status,
     filename: video.originalFilename,
     mimeType: video.sourceMimeType,
@@ -65,6 +71,9 @@ export function presentJob(job: ProcessingJob) {
 }
 
 export function presentClip(clip: Clip) {
+  const renderSettings = clip.renderSettings as Record<string, unknown> | null;
+  const presetResult = captionPresetIdSchema.safeParse(renderSettings?.captionPresetId);
+  const effectsResult = videoEffectsSchema.safeParse(renderSettings?.effects);
   return {
     id: clip.id,
     projectId: clip.projectId,
@@ -103,6 +112,12 @@ export function presentClip(clip: Clip) {
             outlineWidth: (clip.renderSettings as Record<string, unknown>).outlineWidth,
           }),
     },
+    captions: {
+      enabled: renderSettings?.captionsEnabled !== false,
+      presetId: presetResult.success ? presetResult.data : "KARAOKE",
+    },
+    backgroundMusic: renderSettings?.backgroundMusic ?? null,
+    effects: effectsResult.success ? effectsResult.data : DEFAULT_VIDEO_EFFECTS,
     failure:
       clip.failureCode || clip.failureMessage
         ? { code: clip.failureCode ?? "RENDER_FAILED", message: clip.failureMessage }

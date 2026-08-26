@@ -35,10 +35,14 @@ Retorna `201` com `video` e `upload: {method, url, headers, expiresAt}`. O brows
 `POST /v1/projects/:projectId/videos/:videoId/complete`
 
 ```json
-{ "etag": "opcional", "requestedClipCount": 7 }
+{
+  "etag": "opcional",
+  "requestedClipCount": 12,
+  "captionLanguage": "pt"
+}
 ```
 
-A API confirma existência/tamanho/tipo com `HEAD`, cria o job e retorna `202`. Repetir a chamada é idempotente e devolve o job existente.
+A API confirma existência/tamanho/tipo com `HEAD`, cria o job e retorna `202`. `captionLanguage` aceita `pt` ou `en` e usa português por padrão. Repetir a chamada é idempotente e devolve o job existente.
 
 ### Link
 
@@ -48,7 +52,8 @@ A API confirma existência/tamanho/tipo com `HEAD`, cria o job e retorna `202`. 
 {
   "url": "https://www.youtube.com/watch?v=example",
   "title": "Entrevista completa",
-  "requestedClipCount": 7
+  "requestedClipCount": 12,
+  "captionLanguage": "en"
 }
 ```
 
@@ -109,10 +114,11 @@ O intervalo ajustado pode ter 5–180 s e nunca ultrapassar o vídeo. O fluxo au
 
 ## Billing
 
-- `POST /v1/billing/checkout` com `priceId`, `successUrl`, `cancelUrl` cria Stripe Checkout;
-- `GET /v1/billing/subscription` devolve plano, limite e uso do período;
+- `POST /v1/billing/checkout` com `plan` (`STARTER` ou `PRO`), `billingCycle` (`MONTHLY` ou `ANNUAL`), `successUrl` e `cancelUrl` cria o Stripe Checkout. O backend resolve o Price ID;
+- `GET /v1/billing/subscription` devolve catálogo de planos, assinatura, saldo e as 20 transações mais recentes;
+- `GET /v1/billing/credits/transactions?limit=20&cursor=<uuid>` devolve o histórico paginado de créditos;
 - `POST /v1/billing/portal` com `returnUrl` abre o Stripe Billing Portal para gerenciar a assinatura;
-- `POST /v1/billing/webhook` é público apenas no sentido de autenticação da aplicação: exige assinatura Stripe válida sobre o raw body.
+- `POST /v1/billing/webhook` exige assinatura Stripe válida sobre o raw body e deduplica cada `event.id`.
 
 ## Saúde
 

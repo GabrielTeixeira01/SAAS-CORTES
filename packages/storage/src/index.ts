@@ -1,7 +1,10 @@
 import {
+  DeleteObjectsCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   type GetObjectCommandOutput,
@@ -86,6 +89,15 @@ function withPrefix(key: string, prefix = process.env.R2_KEY_PREFIX): string {
   return prefix?.trim() ? `${trimSlashes(prefix)}/${cleanKey}` : cleanKey;
 }
 
+export function buildUserStoragePrefix(userId: string): string {
+  return `${withPrefix(`users/${safeSegment(userId)}`)}/`;
+}
+
+export function isUserStorageKey(input: { key: string; userId: string }): boolean {
+  const prefix = buildUserStoragePrefix(input.userId);
+  return input.key.startsWith(prefix) && input.key.length > prefix.length;
+}
+
 export function buildOriginalKey(input: {
   userId: string;
   projectId: string;
@@ -109,6 +121,30 @@ export function buildClipKey(input: {
   return withPrefix(
     `users/${safeSegment(input.userId)}/projects/${safeSegment(input.projectId)}/videos/${safeSegment(input.videoId)}/clips/${safeSegment(input.clipId)}-${suffix}.mp4`,
   );
+}
+
+export function buildMusicKey(input: {
+  userId: string;
+  projectId: string;
+  musicId: string;
+  filename: string;
+}): string {
+  const extension = extensionFromFilename(input.filename);
+  return withPrefix(
+    `users/${safeSegment(input.userId)}/projects/${safeSegment(input.projectId)}/music/${safeSegment(input.musicId)}.${extension}`,
+  );
+}
+
+export function isProjectMusicKey(input: {
+  key: string;
+  userId: string;
+  projectId: string;
+}): boolean {
+  const prefix = `${withPrefix(
+    `users/${safeSegment(input.userId)}/projects/${safeSegment(input.projectId)}/music`,
+  )}/`;
+  const filename = input.key.startsWith(prefix) ? input.key.slice(prefix.length) : "";
+  return filename.length > 0 && !filename.includes("/");
 }
 
 function safeDownloadFilename(value: string): string {
@@ -199,6 +235,10 @@ export class R2Storage {
     }
   }
 
+  async checkConnection(): Promise<void> {
+    await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+  }
+
   async putObject(input: {
     key: string;
     body: NonNullable<PutObjectCommandInput["Body"]>;
@@ -228,6 +268,42 @@ export class R2Storage {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
+  async deleteUserObjects(userId: string): Promise<number> {
+    const prefix = buildUserStoragePrefix(userId);
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+    do {
+      const page = await this.client.send(new ListObjectsV2Command({
+        Bucket: this.bucket,
+        Prefix: prefix,
+        ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+      }));
+      for (const item of page.Contents ?? []) {
+        if (!item.Key) continue;
+        if (!isUserStorageKey({ key: item.Key, userId })) {
+          throw new Error("Object storage returned a key outside the requested user prefix");
+        }
+        keys.push(item.Key);
+      }
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+      if (page.IsTruncated && !continuationToken) {
+        throw new Error("Object storage returned a truncated page without a continuation token");
+      }
+    } while (continuationToken);
+
+    for (let index = 0; index < keys.length; index += 1_000) {
+      const batch = keys.slice(index, index + 1_000);
+      const result = await this.client.send(new DeleteObjectsCommand({
+        Bucket: this.bucket,
+        Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+      }));
+      if (result.Errors?.length) {
+        throw new Error(`Object storage failed to delete ${result.Errors.length} account object(s)`);
+      }
+    }
+    return keys.length;
+  }
+
   destroy(): void {
     this.client.destroy();
   }
@@ -251,4 +327,11 @@ export const storage = {
   downloadObject: (key: string) => getStorage().downloadObject(key),
   putObject: (input: Parameters<R2Storage["putObject"]>[0]) => getStorage().putObject(input),
   deleteObject: (key: string) => getStorage().deleteObject(key),
+  deleteUserObjects: (userId: string) => getStorage().deleteUserObjects(userId),
+  checkConnection: () => getStorage().checkConnection(),
 };
+
+export function closeStorageConnection(): void {
+  singleton?.destroy();
+  singleton = undefined;
+}

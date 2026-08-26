@@ -251,6 +251,10 @@ async function downloadYouTube(input: {
       "--no-playlist",
       "--no-progress",
       "--no-warnings",
+      // YouTube now requires an external JavaScript runtime for challenge
+      // solving. Node is already a runtime dependency of the worker.
+      "--js-runtimes",
+      "node",
       "--match-filter",
       `duration <= ${input.env.MAX_SOURCE_DURATION_SECONDS}`,
       "--max-filesize",

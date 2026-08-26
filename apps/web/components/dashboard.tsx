@@ -3,7 +3,8 @@
 import {
   ArrowRight,
   Bot,
-  CalendarDays,
+  Captions,
+  Check,
   Clock,
   CloudUpload,
   Coins,
@@ -18,28 +19,51 @@ import {
   Link2,
   LoaderCircle,
   LockKeyhole,
+  Music2,
   Plus,
+  Pencil,
+  RefreshCw,
   Scissors,
   Smartphone,
-  Sliders,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiClient } from "@/lib/api";
+import { ApiClient, ApiRequestError } from "@/lib/api";
+import { DEFAULT_CAPTION_STYLE } from "@/lib/captions";
 import { formatBytes, isJobComplete, isJobFailed } from "@/lib/format";
-import type { Clip, ProcessingJob, Project, Video } from "@/lib/types";
+import type {
+  BackgroundMusic,
+  BackgroundMusicDraft,
+  BillingSummary,
+  CaptionLanguage,
+  CaptionPosition,
+  CaptionSelection,
+  Clip,
+  ProcessingJob,
+  Project,
+  Video,
+} from "@/lib/types";
 import { BillingPanel } from "./billing-panel";
+import { CaptionPresetPicker } from "./caption-preset-picker";
 import { ClipCard } from "./clip-card";
 import { GenerationDemo } from "./generation-demo";
+import { MusicPicker } from "./music-picker";
 import { ProcessingStatus } from "./processing-status";
 import { AccountControl, useSessionAuth } from "./providers";
 import { VideoTimeline } from "./video-timeline";
 
 type InputMode = "file" | "url";
 type MainTab = "home" | "create" | "projects";
+type DurationLookupStatus = "idle" | "loading" | "ready" | "unavailable";
+type AppHistoryState = {
+  clipforge: true;
+  view: "home" | "create" | "projects" | "project";
+  projectId?: string;
+};
 
 const aspectOptions = [
   { value: "9:16", label: "Vertical", hint: "Reels e Shorts" },
@@ -53,6 +77,31 @@ const maxBytes = 5 * 1024 * 1024 * 1024;
 const activeSessionKey = "clipforge.active-processing-session.v1";
 
 type ActiveSession = { projectId: string; videoId: string; jobId: string };
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+function ensureNotAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw new DOMException("Operação cancelada.", "AbortError");
+}
+
+function isAppHistoryState(value: unknown): value is AppHistoryState {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<AppHistoryState>;
+  return candidate.clipforge === true &&
+    ["home", "create", "projects", "project"].includes(candidate.view ?? "") &&
+    (candidate.view !== "project" || typeof candidate.projectId === "string");
+}
+
+function appHistoryUrl(state: AppHistoryState): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("view");
+  url.searchParams.delete("project");
+  if (state.view !== "home") url.searchParams.set("view", state.view);
+  if (state.projectId) url.searchParams.set("project", state.projectId);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
 
 type SelectedVideoPreviewData = {
   kind: "image" | "video" | "placeholder";
@@ -168,6 +217,10 @@ export function Dashboard() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const restoredSessionRef = useRef(false);
+  const generationAbortRef = useRef<AbortController | null>(null);
+  const historyInitializedRef = useRef(false);
+  const historyNavigationRef = useRef<(state: AppHistoryState) => void>(() => undefined);
+  const historyNavigationVersionRef = useRef(0);
 
   // Tab & Preset States
   const [activeTab, setActiveTab] = useState<MainTab>("home");
@@ -183,52 +236,198 @@ export function Dashboard() {
   const [targetAspect, setTargetAspect] = useState("9:16");
   const [trimStartSeconds, setTrimStartSeconds] = useState(0);
   const [trimEndSeconds, setTrimEndSeconds] = useState(895);
+  const [backgroundMusic, setBackgroundMusic] = useState<BackgroundMusicDraft | null>(null);
+  const [captionSelection, setCaptionSelection] = useState<CaptionSelection>({
+    enabled: true,
+    presetId: "KARAOKE",
+  });
+  const [captionLanguage, setCaptionLanguage] = useState<CaptionLanguage>("pt");
+  const [captionFontSize, setCaptionFontSize] = useState(DEFAULT_CAPTION_STYLE.fontSize);
+  const [captionPosition, setCaptionPosition] = useState<CaptionPosition>(DEFAULT_CAPTION_STYLE.position);
 
   // Project & Job States
   const [project, setProject] = useState<Project>();
   const [video, setVideo] = useState<Video>();
   const [job, setJob] = useState<ProcessingJob>();
   const [clips, setClips] = useState<Clip[]>([]);
+  const [editingClipId, setEditingClipId] = useState<string>();
   const [sourceUrl, setSourceUrl] = useState<string>();
   const [durationMs, setDurationMs] = useState(0);
+  const [inputDurationMs, setInputDurationMs] = useState(0);
+  const [durationLookupStatus, setDurationLookupStatus] = useState<DurationLookupStatus>("idle");
   const [uploadProgress, setUploadProgress] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const [downloadingAll, setDownloadingAll] = useState(false);
   const [error, setError] = useState<string>();
   const [restoring, setRestoring] = useState(true);
   const [billingOpen, setBillingOpen] = useState(false);
+  const [billingSummary, setBillingSummary] = useState<BillingSummary>();
 
   // Projects Library State
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
+  const [projectsLoadError, setProjectsLoadError] = useState<string>();
+  const [activeJobs, setActiveJobs] = useState<ProcessingJob[]>([]);
+  const [deletingProjectIds, setDeletingProjectIds] = useState<Set<string>>(() => new Set());
   const [projectThumbnails, setProjectThumbnails] = useState<Record<string, string>>({});
   const [projectThumbnailKinds, setProjectThumbnailKinds] = useState<Record<string, "image" | "video">>({});
   const [projectDurations, setProjectDurations] = useState<Record<string, number>>({});
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [renamingProjectId, setRenamingProjectId] = useState<string>();
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [savingProjectName, setSavingProjectName] = useState(false);
 
   const filteredProjects = useMemo(() => {
     if (!searchQuery.trim()) return savedProjects;
     const term = searchQuery.toLowerCase();
     return savedProjects.filter((p) => p.name.toLowerCase().includes(term));
   }, [savedProjects, searchQuery]);
+  const activeJobsByProject = useMemo(
+    () => new Map(activeJobs.flatMap((activeJob) => activeJob.projectId ? [[activeJob.projectId, activeJob] as const] : [])),
+    [activeJobs],
+  );
   const remoteVideoPreview = useMemo(() => getRemoteVideoPreview(sourceUrlInput), [sourceUrlInput]);
+  const restoredVideoPreview = useMemo(
+    () => video?.sourceUrl ? getRemoteVideoPreview(video.sourceUrl) : undefined,
+    [video],
+  );
   const processingPreview = useMemo(() => {
     if (filePreviewUrl) return { kind: "video" as const, source: filePreviewUrl };
-    if (remoteVideoPreview?.source && remoteVideoPreview.kind !== "placeholder") {
-      return { kind: remoteVideoPreview.kind, source: remoteVideoPreview.source } as const;
+    const availableRemotePreview = remoteVideoPreview?.source ? remoteVideoPreview : restoredVideoPreview;
+    if (availableRemotePreview?.source && availableRemotePreview.kind !== "placeholder") {
+      return { kind: availableRemotePreview.kind, source: availableRemotePreview.source } as const;
     }
     return undefined;
-  }, [filePreviewUrl, remoteVideoPreview]);
-  const maxTrimLimit = Math.max(10, Math.round((video?.durationMs ?? durationMs) / 1_000) || 895);
+  }, [filePreviewUrl, remoteVideoPreview, restoredVideoPreview]);
+  const maxTrimLimit = Math.max(
+    10,
+    Math.floor((video?.durationMs ?? (inputDurationMs || durationMs)) / 1_000) || 895,
+  );
+  const estimatedCredits = Math.max(1, Math.ceil((trimEndSeconds - trimStartSeconds) / 60));
+  const creditBalance = billingSummary?.wallet.balance;
+  const insufficientCredits = creditBalance !== undefined && estimatedCredits > creditBalance;
 
   const jobId = job?.id;
   const jobStatus = job?.status;
   const closeBilling = useCallback(() => setBillingOpen(false), []);
+  const requireSignedIn = useCallback(() => {
+    if (auth.authenticated) return true;
+    auth.openSignIn();
+    return false;
+  }, [auth]);
+  const openBillingPanel = useCallback(() => {
+    setBillingOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!auth.ready || !auth.authenticated) return;
+    let active = true;
+    api.getBillingSummary()
+      .then((summary) => {
+        if (active) setBillingSummary(summary);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [api, auth.authenticated, auth.ready]);
+
+  useEffect(() => {
+    if (!auth.ready || auth.authenticated) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      forgetSession();
+      setActiveTab("home");
+      setProject(undefined);
+      setVideo(undefined);
+      setJob(undefined);
+      setClips([]);
+      setSavedProjects([]);
+      setProjectsLoadError(undefined);
+      setActiveJobs([]);
+      setBillingSummary(undefined);
+      setBillingOpen(false);
+      setGenerationOptionsOpen(false);
+    });
+    return () => { active = false; };
+  }, [auth.authenticated, auth.ready]);
+
+  useEffect(() => {
+    const handleHistoryNavigation = (event: PopStateEvent) => {
+      if (isAppHistoryState(event.state)) historyNavigationRef.current(event.state);
+    };
+    window.addEventListener("popstate", handleHistoryNavigation);
+    return () => window.removeEventListener("popstate", handleHistoryNavigation);
+  }, []);
+
+  useEffect(() => {
+    if (restoring || historyInitializedRef.current) return;
+    historyInitializedRef.current = true;
+    const existingState = window.history.state;
+    if (isAppHistoryState(existingState)) {
+      queueMicrotask(() => historyNavigationRef.current(existingState));
+      return;
+    }
+    const initialState: AppHistoryState = project && activeTab === "create"
+      ? { clipforge: true, view: "project", projectId: project.id }
+      : { clipforge: true, view: activeTab };
+    window.history.replaceState(initialState, "", appHistoryUrl(initialState));
+  }, [activeTab, project, restoring]);
 
   useEffect(() => {
     return () => {
       if (filePreviewUrl) URL.revokeObjectURL(filePreviewUrl);
     };
   }, [filePreviewUrl]);
+
+  useEffect(() => {
+    if (mode !== "url") return;
+    const value = sourceUrlInput.trim();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setTrimStartSeconds(0);
+      setTrimEndSeconds(895);
+    });
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(value);
+      if (parsedUrl.protocol !== "https:") throw new Error();
+    } catch {
+      queueMicrotask(() => {
+        if (!active) return;
+        setDurationLookupStatus("idle");
+        setInputDurationMs(0);
+      });
+      return () => { active = false; };
+    }
+
+    if (!auth.authenticated) return () => { active = false; };
+    queueMicrotask(() => {
+      if (!active) return;
+      setDurationLookupStatus("loading");
+      setInputDurationMs(0);
+    });
+    const timeout = window.setTimeout(() => {
+      void api.inspectVideoUrl(parsedUrl.toString())
+        .then((metadata) => {
+          if (!active) return;
+          const seconds = Math.max(1, Math.floor(metadata.durationSeconds));
+          setInputDurationMs(seconds * 1_000);
+          setTrimStartSeconds(0);
+          setTrimEndSeconds(Math.max(10, seconds));
+          setDurationLookupStatus("ready");
+        })
+        .catch(() => {
+          if (!active) return;
+          setDurationLookupStatus("unavailable");
+        });
+    }, 500);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, [api, auth.authenticated, mode, sourceUrlInput]);
 
   const refreshClips = useCallback(async () => {
     if (!project) return;
@@ -238,11 +437,20 @@ export function Dashboard() {
   const loadProjectsLibrary = useCallback(async () => {
     if (!auth.authenticated) return;
     setLoadingProjects(true);
+    setProjectsLoadError(undefined);
     try {
-      const list = await api.listProjects();
+      const [list, jobs] = await Promise.all([
+        api.listProjects(),
+        api.listActiveJobs().catch(() => []),
+      ]);
       setSavedProjects(list);
-    } catch {
-      // Ignore background library load failures
+      setActiveJobs(jobs);
+    } catch (loadError) {
+      setProjectsLoadError(
+        loadError instanceof Error
+          ? loadError.message
+          : "Não foi possível carregar seus projetos.",
+      );
     } finally {
       setLoadingProjects(false);
     }
@@ -253,6 +461,44 @@ export function Dashboard() {
     const timeout = window.setTimeout(() => void loadProjectsLibrary(), 0);
     return () => window.clearTimeout(timeout);
   }, [activeTab, auth.authenticated, loadProjectsLibrary]);
+
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    let stopped = false;
+    let syncing = false;
+    let timeout: number | undefined;
+
+    async function syncActiveJobs() {
+      if (syncing) return;
+      syncing = true;
+      if (timeout) window.clearTimeout(timeout);
+      timeout = undefined;
+      try {
+        const jobs = await api.listActiveJobs();
+        if (!stopped) {
+          setActiveJobs(jobs.filter((activeJob) => !activeJob.projectId || !deletingProjectIds.has(activeJob.projectId)));
+        }
+      } catch {
+        // Keep the last known state during a temporary API failure.
+      } finally {
+        syncing = false;
+        if (!stopped) timeout = window.setTimeout(syncActiveJobs, 5_000);
+      }
+    }
+
+    const syncWhenVisible = () => {
+      if (document.visibilityState === "visible") void syncActiveJobs();
+    };
+    void syncActiveJobs();
+    window.addEventListener("focus", syncWhenVisible);
+    document.addEventListener("visibilitychange", syncWhenVisible);
+    return () => {
+      stopped = true;
+      if (timeout) window.clearTimeout(timeout);
+      window.removeEventListener("focus", syncWhenVisible);
+      document.removeEventListener("visibilitychange", syncWhenVisible);
+    };
+  }, [api, auth.authenticated, deletingProjectIds]);
 
   useEffect(() => {
     let active = true;
@@ -294,42 +540,50 @@ export function Dashboard() {
       return;
     }
     restoredSessionRef.current = true;
-    const raw = window.localStorage.getItem(activeSessionKey);
-    if (!raw) {
+    if (!auth.authenticated) {
       queueMicrotask(() => setRestoring(false));
       return;
     }
 
-    let session: ActiveSession;
-    try {
-      session = JSON.parse(raw) as ActiveSession;
-      if (!session.projectId || !session.videoId || !session.jobId) throw new Error();
-    } catch {
-      forgetSession();
-      queueMicrotask(() => setRestoring(false));
-      return;
-    }
+    void (async () => {
+      const raw = window.localStorage.getItem(activeSessionKey);
+      if (raw) {
+        try {
+          const session = JSON.parse(raw) as ActiveSession;
+          if (!session.projectId || !session.videoId || !session.jobId) throw new Error();
+          const [projectResult, restoredVideo, restoredJob] = await Promise.all([
+            api.getProject(session.projectId),
+            api.getVideo(session.videoId),
+            api.getJob(session.jobId),
+          ]);
+          setProject(projectResult.project);
+          setVideo(restoredVideo);
+          setJob(restoredJob);
+          setActiveTab("create");
+          return;
+        } catch {
+          forgetSession();
+        }
+      }
 
-    Promise.all([
-      api.getProject(session.projectId),
-      api.getVideo(session.videoId),
-      api.getJob(session.jobId),
-    ])
-      .then(([projectResult, restoredVideo, restoredJob]) => {
+      try {
+        const jobs = await api.listActiveJobs();
+        setActiveJobs(jobs);
+        const latest = jobs.find((candidate) => candidate.projectId && candidate.videoId);
+        if (!latest?.projectId || !latest.videoId) return;
+        const [projectResult, restoredVideo] = await Promise.all([
+          api.getProject(latest.projectId),
+          api.getVideo(latest.videoId),
+        ]);
         setProject(projectResult.project);
         setVideo(restoredVideo);
-        setJob(restoredJob);
+        setJob(latest);
+        rememberSession({ projectId: latest.projectId, videoId: latest.videoId, jobId: latest.id });
         setActiveTab("create");
-      })
-      .catch((restoreError) => {
-        forgetSession();
-        setError(
-          restoreError instanceof Error
-            ? `Não foi possível restaurar o processamento anterior: ${restoreError.message}`
-            : "Não foi possível restaurar o processamento anterior.",
-        );
-      })
-      .finally(() => setRestoring(false));
+      } catch {
+        // There may simply be no active processing to restore.
+      }
+    })().finally(() => setRestoring(false));
   }, [api, auth.authenticated, auth.clerkEnabled, auth.ready]);
 
   useEffect(() => {
@@ -337,7 +591,7 @@ export function Dashboard() {
     const currentUrl = new URL(window.location.href);
     if (!currentUrl.searchParams.has("checkout")) return;
     currentUrl.searchParams.delete("checkout");
-    window.history.replaceState({}, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+    window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
     const timeout = window.setTimeout(() => setBillingOpen(true), 0);
     return () => window.clearTimeout(timeout);
   }, [auth.authenticated, auth.ready]);
@@ -354,7 +608,11 @@ export function Dashboard() {
         if (stopped) return;
         setJob(current);
         if (!isJobComplete(current.status) && !isJobFailed(current.status)) {
+          setActiveJobs((knownJobs) => [current, ...knownJobs.filter((known) => known.id !== current.id)]);
           timeout = window.setTimeout(poll, 2_000);
+        } else {
+          setActiveJobs((knownJobs) => knownJobs.filter((known) => known.id !== current.id));
+          void loadProjectsLibrary();
         }
       } catch (pollError) {
         if (!stopped) {
@@ -369,19 +627,25 @@ export function Dashboard() {
       stopped = true;
       if (timeout) window.clearTimeout(timeout);
     };
-  }, [api, jobId, jobStatus]);
+  }, [api, jobId, jobStatus, loadProjectsLibrary]);
 
   useEffect(() => {
     if (!jobStatus || !isJobComplete(jobStatus) || !project || !video) return;
     let active = true;
-    Promise.all([api.listClips(project.id), api.getSourceUrl(video.id)])
-      .then(([nextClips, url]) => {
+    void api.listClips(project.id)
+      .then((nextClips) => {
         if (!active) return;
         setClips(nextClips);
-        setSourceUrl(url);
       })
       .catch((loadError) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "Os clipes estão prontos, mas não foi possível carregá-los.");
+      });
+    void api.getSourceUrl(video.id)
+      .then((url) => {
+        if (active) setSourceUrl(url);
+      })
+      .catch(() => {
+        if (active) setSourceUrl(undefined);
       });
     return () => {
       active = false;
@@ -400,26 +664,64 @@ export function Dashboard() {
       return;
     }
     setFile(nextFile);
+    setInputDurationMs(0);
+    setDurationLookupStatus("idle");
     setFilePreviewUrl(URL.createObjectURL(nextFile));
   }
 
   function clearSelectedFile() {
     setFile(undefined);
     setFilePreviewUrl(undefined);
+    setInputDurationMs(0);
+    setTrimStartSeconds(0);
+    setTrimEndSeconds(895);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  async function createProject(name: string) {
-    return api.createProject(name.trim() || "Vídeo sem título");
+  async function createProject(name: string, signal?: AbortSignal) {
+    return api.createProject(name.trim() || "Vídeo sem título", signal);
   }
 
-  function processingOptions() {
+  function processingOptions(resolvedMusic: BackgroundMusic | null) {
     const dimensions = { "9:16": [1080, 1920], "1:1": [1080, 1080], "16:9": [1920, 1080], "4:5": [1080, 1350] } as const;
     const [outputWidth, outputHeight] = dimensions[targetAspect as keyof typeof dimensions] ?? dimensions["9:16"];
-    return { outputWidth, outputHeight, trimStartSeconds, trimEndSeconds };
+    return {
+      outputWidth,
+      outputHeight,
+      trimStartSeconds,
+      trimEndSeconds,
+      backgroundMusic: resolvedMusic,
+      captions: captionSelection,
+      captionLanguage,
+      captionFontSize,
+      captionPosition,
+    };
+  }
+
+  async function uploadSelectedMusic(projectId: string, signal: AbortSignal): Promise<BackgroundMusic | null> {
+    if (!backgroundMusic || backgroundMusic.source === "UPLOAD") return backgroundMusic;
+    const musicFile = backgroundMusic.file;
+    setUploadProgress(0);
+    const ticket = await api.createMusicUpload(projectId, musicFile, signal);
+    ensureNotAborted(signal);
+    await api.uploadMusicFile(ticket, musicFile, setUploadProgress, signal);
+    ensureNotAborted(signal);
+    const uploaded: BackgroundMusic = {
+      source: "UPLOAD",
+      storageKey: ticket.storageKey,
+      filename: ticket.filename,
+      volume: backgroundMusic.volume,
+      startSeconds: backgroundMusic.startSeconds,
+      endSeconds: backgroundMusic.endSeconds,
+      durationSeconds: backgroundMusic.durationSeconds,
+      ducking: backgroundMusic.ducking,
+    };
+    setBackgroundMusic(uploaded);
+    return uploaded;
   }
 
   function requestGeneration(nextMode: InputMode) {
+    if (!requireSignedIn()) return;
     if (nextMode === "file" && !file) return;
     if (nextMode === "url" && !sourceUrlInput.trim()) return;
     setPendingMode(nextMode);
@@ -427,6 +729,11 @@ export function Dashboard() {
   }
 
   async function confirmGeneration() {
+    if (!requireSignedIn()) return;
+    if (insufficientCredits) {
+      openBillingPanel();
+      return;
+    }
     const selectedMode = pendingMode;
     setGenerationOptionsOpen(false);
     setPendingMode(undefined);
@@ -436,24 +743,49 @@ export function Dashboard() {
 
   async function processFile() {
     if (!file) return;
+    generationAbortRef.current?.abort();
+    const controller = new AbortController();
+    generationAbortRef.current = controller;
     setBusy(true);
     setError(undefined);
+    setUploadProgress(0);
     try {
-      const nextProject = await createProject(file.name.replace(/\.[^.]+$/, ""));
+      const nextProject = await createProject(file.name.replace(/\.[^.]+$/, ""), controller.signal);
+      ensureNotAborted(controller.signal);
       setProject(nextProject);
-      const ticket = await api.createUpload(nextProject.id, file);
+      replaceAppNavigation({ clipforge: true, view: "project", projectId: nextProject.id });
+      const ticket = await api.createUpload(nextProject.id, file, controller.signal);
+      ensureNotAborted(controller.signal);
       setVideo(ticket.video);
-      setUploadProgress(0);
-      await api.uploadFile(ticket, file, setUploadProgress);
-      const nextJob = await api.completeUpload(nextProject.id, ticket.video.id, processingOptions());
+      await api.uploadFile(ticket, file, setUploadProgress, controller.signal);
+      ensureNotAborted(controller.signal);
+      const resolvedMusic = await uploadSelectedMusic(nextProject.id, controller.signal);
+      ensureNotAborted(controller.signal);
+      const nextJob = await api.completeUpload(
+        nextProject.id,
+        ticket.video.id,
+        processingOptions(resolvedMusic),
+        controller.signal,
+      );
+      ensureNotAborted(controller.signal);
       setJob(nextJob);
+      setBillingSummary((current) => current
+        ? { ...current, wallet: { ...current.wallet, balance: Math.max(0, current.wallet.balance - estimatedCredits) } }
+        : current);
+      setActiveJobs((knownJobs) => [nextJob, ...knownJobs.filter((known) => known.id !== nextJob.id)]);
       rememberSession({ projectId: nextProject.id, videoId: ticket.video.id, jobId: nextJob.id });
-      setUploadProgress(undefined);
     } catch (submitError) {
+      if (isAbortError(submitError)) return;
+      if (submitError instanceof ApiRequestError && submitError.code === "INSUFFICIENT_CREDITS") {
+        openBillingPanel();
+      }
       setError(submitError instanceof Error ? submitError.message : "Não foi possível iniciar o processamento.");
-      setUploadProgress(undefined);
     } finally {
-      setBusy(false);
+      if (generationAbortRef.current === controller) {
+        generationAbortRef.current = null;
+        setUploadProgress(undefined);
+        setBusy(false);
+      }
     }
   }
 
@@ -470,37 +802,83 @@ export function Dashboard() {
       return;
     }
 
+    generationAbortRef.current?.abort();
+    const controller = new AbortController();
+    generationAbortRef.current = controller;
     try {
       const sourceName = parsedUrl.hostname.replace(/^www\./, "");
-      const nextProject = await createProject(`Vídeo de ${sourceName}`);
+      const nextProject = await createProject(`Vídeo de ${sourceName}`, controller.signal);
+      ensureNotAborted(controller.signal);
       setProject(nextProject);
-      const result = await api.createFromUrl(nextProject.id, sourceUrlInput, processingOptions());
+      replaceAppNavigation({ clipforge: true, view: "project", projectId: nextProject.id });
+      const resolvedMusic = await uploadSelectedMusic(nextProject.id, controller.signal);
+      ensureNotAborted(controller.signal);
+      const result = await api.createFromUrl(
+        nextProject.id,
+        sourceUrlInput,
+        processingOptions(resolvedMusic),
+        controller.signal,
+      );
+      ensureNotAborted(controller.signal);
       setVideo(result.video);
       setJob(result.job);
+      setBillingSummary((current) => current
+        ? { ...current, wallet: { ...current.wallet, balance: Math.max(0, current.wallet.balance - estimatedCredits) } }
+        : current);
+      setActiveJobs((knownJobs) => [result.job, ...knownJobs.filter((known) => known.id !== result.job.id)]);
       rememberSession({ projectId: nextProject.id, videoId: result.video.id, jobId: result.job.id });
     } catch (submitError) {
+      if (isAbortError(submitError)) return;
+      if (submitError instanceof ApiRequestError && submitError.code === "INSUFFICIENT_CREDITS") {
+        openBillingPanel();
+      }
       setError(submitError instanceof Error ? submitError.message : "Não foi possível importar essa URL.");
     } finally {
-      setBusy(false);
+      if (generationAbortRef.current === controller) {
+        generationAbortRef.current = null;
+        setUploadProgress(undefined);
+        setBusy(false);
+      }
     }
   }
 
-  async function openSavedProject(savedProj: Project) {
+  async function openSavedProject(
+    savedProj: Project,
+    recordHistory = true,
+    historyNavigationVersion?: number,
+  ) {
     setBusy(true);
     setError(undefined);
     try {
-      const detail = await api.getProject(savedProj.id);
+      const [detail, nextClips, projectJobs] = await Promise.all([
+        api.getProject(savedProj.id),
+        api.listClips(savedProj.id),
+        api.listProjectJobs(savedProj.id),
+      ]);
+      if (
+        historyNavigationVersion !== undefined &&
+        historyNavigationVersion !== historyNavigationVersionRef.current
+      ) return;
       setProject(detail.project);
       const loadedVideo = detail.videos[0];
       setVideo(loadedVideo);
-      const nextClips = await api.listClips(savedProj.id);
       setClips(nextClips);
-      if (loadedVideo) {
-        const url = await api.getSourceUrl(loadedVideo.id);
+      setEditingClipId(undefined);
+      const latestJob = projectJobs[0];
+      if (loadedVideo && latestJob && isJobComplete(latestJob.status)) {
+        const url = await api.getSourceUrl(loadedVideo.id).catch(() => undefined);
         setSourceUrl(url);
+      } else {
+        setSourceUrl(undefined);
       }
-      setJob({ id: "saved", status: "COMPLETED", progress: 100 });
+      setJob(latestJob ?? { id: "saved", projectId: savedProj.id, videoId: loadedVideo?.id, status: "COMPLETED", progress: 100 });
+      if (latestJob && !isJobComplete(latestJob.status) && !isJobFailed(latestJob.status) && loadedVideo) {
+        rememberSession({ projectId: savedProj.id, videoId: loadedVideo.id, jobId: latestJob.id });
+      }
       setActiveTab("create");
+      if (recordHistory) {
+        pushAppNavigation({ clipforge: true, view: "project", projectId: savedProj.id });
+      }
     } catch (openErr) {
       setError(openErr instanceof Error ? openErr.message : "Não foi possível abrir o projeto salvo.");
     } finally {
@@ -508,56 +886,186 @@ export function Dashboard() {
     }
   }
 
+  function openSavedProjectClips(savedProject: Project, event: React.MouseEvent) {
+    event.stopPropagation();
+    void openSavedProject(savedProject);
+  }
+
+  function beginProjectRename(projectToRename: Project, event: React.MouseEvent) {
+    event.stopPropagation();
+    setRenamingProjectId(projectToRename.id);
+    setProjectNameDraft(projectToRename.name);
+  }
+
+  async function saveProjectName(projectId: string, event?: React.SyntheticEvent) {
+    event?.stopPropagation();
+    const name = projectNameDraft.trim();
+    if (!name || savingProjectName) return;
+
+    setSavingProjectName(true);
+    try {
+      const updated = await api.renameProject(projectId, name);
+      setSavedProjects((current) => current.map((item) => item.id === projectId ? updated : item));
+      if (project?.id === projectId) setProject(updated);
+      setRenamingProjectId(undefined);
+    } catch (renameError) {
+      setError(renameError instanceof Error ? renameError.message : "Não foi possível renomear o vídeo.");
+    } finally {
+      setSavingProjectName(false);
+    }
+  }
+
   async function deleteSavedProject(projectId: string, event: React.MouseEvent) {
     event.stopPropagation();
+    if (deletingProjectIds.has(projectId)) return;
     if (!confirm("Deseja realmente remover este vídeo e seus clipes salvos?")) return;
+    const removedProject = savedProjects.find((savedProject) => savedProject.id === projectId);
+    setDeletingProjectIds((current) => new Set(current).add(projectId));
+    setSavedProjects((current) => current.filter((savedProject) => savedProject.id !== projectId));
+    setActiveJobs((current) => current.filter((activeJob) => activeJob.projectId !== projectId));
+    setProjectThumbnails((current) => {
+      const next = { ...current };
+      delete next[projectId];
+      return next;
+    });
+    setProjectThumbnailKinds((current) => {
+      const next = { ...current };
+      delete next[projectId];
+      return next;
+    });
+    setProjectDurations((current) => {
+      const next = { ...current };
+      delete next[projectId];
+      return next;
+    });
     try {
       await api.deleteProject(projectId);
-      setSavedProjects((prev) => prev.filter((p) => p.id !== projectId));
       if (project?.id === projectId) {
+        forgetSession();
         startNewProject();
       }
     } catch (delErr) {
+      if (removedProject) {
+        setSavedProjects((current) => current.some((item) => item.id === projectId) ? current : [removedProject, ...current]);
+      }
       setError(delErr instanceof Error ? delErr.message : "Não foi possível excluir o projeto.");
+    } finally {
+      setDeletingProjectIds((current) => {
+        const next = new Set(current);
+        next.delete(projectId);
+        return next;
+      });
     }
   }
 
   const processing = Boolean(uploadProgress !== undefined || (job && !isJobComplete(job.status) && !isJobFailed(job.status)));
   const ready = Boolean(job && isJobComplete(job.status));
+  const libraryProcessingJob = processing && job ? job : activeJobs[0];
+  const libraryProcessingProject = libraryProcessingJob?.projectId
+    ? savedProjects.find((savedProject) => savedProject.id === libraryProcessingJob.projectId)
+    : project;
+  const libraryProjectThumbnail = libraryProcessingJob?.projectId
+    ? projectThumbnails[libraryProcessingJob.projectId]
+    : undefined;
+  const libraryProcessingPreview = libraryProcessingJob?.id === job?.id && processingPreview
+    ? processingPreview
+    : libraryProjectThumbnail && libraryProcessingJob?.projectId
+      ? {
+          kind: projectThumbnailKinds[libraryProcessingJob.projectId] ?? "image" as const,
+          source: libraryProjectThumbnail,
+        }
+      : undefined;
 
-  function startNewProject() {
-    forgetSession();
+  function pushAppNavigation(state: AppHistoryState) {
+    const current = window.history.state;
+    if (
+      isAppHistoryState(current) &&
+      current.view === state.view &&
+      current.projectId === state.projectId
+    ) return;
+    window.history.pushState(state, "", appHistoryUrl(state));
+  }
+
+  function replaceAppNavigation(state: AppHistoryState) {
+    window.history.replaceState(state, "", appHistoryUrl(state));
+  }
+
+  function resetNewProjectState() {
+    generationAbortRef.current?.abort();
+    generationAbortRef.current = null;
+    if (!job || isJobComplete(job.status) || isJobFailed(job.status)) forgetSession();
     setProject(undefined);
     setVideo(undefined);
     setJob(undefined);
     setClips([]);
+    setEditingClipId(undefined);
     setSourceUrl(undefined);
     setDurationMs(0);
+    setInputDurationMs(0);
+    setDurationLookupStatus("idle");
     clearSelectedFile();
     setSourceUrlInput("");
     setUploadProgress(undefined);
+    setBusy(false);
     setGenerationOptionsOpen(false);
     setPendingMode(undefined);
+    setBackgroundMusic(null);
+    setCaptionSelection({ enabled: true, presetId: "KARAOKE" });
+    setCaptionLanguage("pt");
+    setCaptionFontSize(DEFAULT_CAPTION_STYLE.fontSize);
     setError(undefined);
     setMode("url");
     setActiveTab("create");
   }
 
+  function downloadAllClips() {
+    if (!project || downloadingAll) return;
+    setDownloadingAll(true);
+    setError(undefined);
+    const anchor = document.createElement("a");
+    anchor.href = api.getProjectClipsDownloadUrl(project.id);
+    anchor.download = `${project.name}-clipes.zip`;
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => setDownloadingAll(false), 1_500);
+  }
+  function startNewProject() {
+    if (!requireSignedIn()) return;
+    resetNewProjectState();
+    pushAppNavigation({ clipforge: true, view: "create" });
+  }
+
   function openHome() {
     setActiveTab("home");
+    pushAppNavigation({ clipforge: true, view: "home" });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  function openProjects() {
+    if (!requireSignedIn()) return;
+    setActiveTab("projects");
+    pushAppNavigation({ clipforge: true, view: "projects" });
+    void loadProjectsLibrary();
+  }
+
   function openGenerator() {
+    if (!requireSignedIn()) return;
     if (ready) {
       startNewProject();
       return;
     }
     setActiveTab("create");
+    pushAppNavigation({ clipforge: true, view: "create" });
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   }
 
   async function cancelProcessing() {
+    if (generationAbortRef.current) {
+      startNewProject();
+      return;
+    }
     if (job?.id) {
       try {
         await api.cancelJob(job.id);
@@ -570,7 +1078,9 @@ export function Dashboard() {
   }
 
   function focusCreateMode(nextMode: InputMode, aspect?: string) {
+    if (!requireSignedIn()) return;
     setActiveTab("create");
+    pushAppNavigation({ clipforge: true, view: "create" });
     setMode(nextMode);
     if (aspect) setTargetAspect(aspect);
     window.requestAnimationFrame(() => {
@@ -579,13 +1089,62 @@ export function Dashboard() {
     });
   }
 
+  useEffect(() => {
+    historyNavigationRef.current = (state) => {
+      const navigationVersion = ++historyNavigationVersionRef.current;
+      setGenerationOptionsOpen(false);
+      setBillingOpen(false);
+      setEditingClipId(undefined);
+
+      if (state.view === "home") {
+        setActiveTab("home");
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      if (!auth.authenticated) {
+        setActiveTab("home");
+        auth.openSignIn();
+        return;
+      }
+      if (state.view === "projects") {
+        setActiveTab("projects");
+        void loadProjectsLibrary();
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      if (state.view === "create") {
+        resetNewProjectState();
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      if (state.projectId) {
+        void (async () => {
+          try {
+            const knownProject = savedProjects.find((item) => item.id === state.projectId);
+            const projectToOpen = knownProject ?? (await api.getProject(state.projectId!)).project;
+            await openSavedProject(projectToOpen, false, navigationVersion);
+            if (navigationVersion !== historyNavigationVersionRef.current) return;
+            window.scrollTo({ top: 0 });
+          } catch (navigationError) {
+            setError(
+              navigationError instanceof Error
+                ? navigationError.message
+                : "Não foi possível voltar para esse projeto.",
+            );
+            setActiveTab("projects");
+          }
+        })();
+      }
+    };
+  });
+
   if (restoring) {
     return (
       <main>
         <header className="topbar">
           <span className="brand">
             <span className="brand-mark brand-logo-crop">
-              <img src="/clipsforge-logo-gold.png" alt="" />
+              <Image src="/clipsforge-logo-gold.png" alt="" width={256} height={256} priority />
             </span>
             <span>ClipForge</span><small>AI</small>
           </span>
@@ -605,7 +1164,7 @@ export function Dashboard() {
       <aside className="app-sidebar">
         <button className="sidebar-brand" type="button" title="Voltar ao início" aria-label="Voltar ao início" onClick={openHome}>
           <span className="logo-mark brand-logo-crop">
-            <img src="/clipsforge-logo-gold.png" alt="Logo ClipForge" />
+            <Image src="/clipsforge-logo-gold.png" alt="Logo ClipForge" width={256} height={256} priority />
           </span>
           <span className="sidebar-brand-copy">
             <strong>ClipForge</strong>
@@ -636,17 +1195,14 @@ export function Dashboard() {
           <button
             type="button"
             className={activeTab === "projects" ? "active" : ""}
-            onClick={() => {
-              setActiveTab("projects");
-              void loadProjectsLibrary();
-            }}
+            onClick={openProjects}
             title="Meus Projetos"
           >
             <Film size={20} />
             <span>Meus projetos</span>
           </button>
         </nav>
-        <button className="sidebar-upgrade-button" type="button" title="Adquirir mais créditos" onClick={() => setBillingOpen(true)}>
+        <button className="sidebar-upgrade-button" type="button" title="Adquirir mais créditos" onClick={openBillingPanel}>
           <Coins size={18} strokeWidth={1.8} />
           <span>Adquirir mais créditos</span>
         </button>
@@ -657,29 +1213,31 @@ export function Dashboard() {
         <nav className="mobile-app-nav" aria-label="Navegação principal no celular">
           <button className={activeTab === "home" ? "active" : ""} type="button" onClick={openHome}><House size={18} /><span>Início</span></button>
           <button className={activeTab === "create" ? "active" : ""} type="button" onClick={startNewProject}><Plus size={18} /><span>Gerar</span></button>
-          <button className={activeTab === "projects" ? "active" : ""} type="button" onClick={() => { setActiveTab("projects"); void loadProjectsLibrary(); }}><Film size={18} /><span>Projetos</span></button>
-          <button type="button" onClick={() => setBillingOpen(true)}><Coins size={18} /><span>Créditos</span></button>
+          <button className={activeTab === "projects" ? "active" : ""} type="button" onClick={openProjects}><Film size={18} /><span>Projetos</span></button>
+          <button className="mobile-credit-button" type="button" onClick={openBillingPanel}><Coins size={18} /><span>Créditos</span></button>
+          <div className="mobile-account-control" aria-label="Ações da conta"><AccountControl /></div>
         </nav>
         <div className="opus-planbar">
-          <span className="opus-planbar-copy"><i /> Plano <strong>Grátis</strong><small>Marca d&apos;água e recursos limitados</small></span>
-          <div className="opus-credit-actions"><strong><Zap size={14} /> 47</strong><button type="button" onClick={() => setBillingOpen(true)}>Adicionar mais créditos</button></div>
+          <span className="opus-planbar-copy"><i /> Plano <strong>{billingSummary?.subscription.plan === "STARTER" ? "Iniciante" : billingSummary?.subscription.plan === "PRO" ? "Pró" : "Grátis"}</strong><small>1 crédito para cada bloco de até 60 segundos</small></span>
+          <div className="opus-credit-actions"><strong><Zap size={14} /> {billingSummary ? new Intl.NumberFormat("pt-BR").format(billingSummary.wallet.balance) : "—"}</strong><button type="button" onClick={openBillingPanel}>{auth.authenticated ? "Adicionar mais créditos" : "Ver planos"}</button></div>
         </div>
         <div className="topline">
           <div>
             <div className="crumb">
-              ClipForge Studio <span>/ {project ? project.name : activeTab === "projects" ? "Projetos" : activeTab === "home" ? "Início" : "Gerar vídeo"}</span>
+              ClipForge Studio <span>/ {ready ? "Vídeos gerados" : project ? project.name : activeTab === "projects" ? "Projetos" : activeTab === "home" ? "Início" : "Gerar vídeo"}</span>
             </div>
             <div className="page-title-group">
-              <h2>{ready ? project?.name ?? "Resultado do corte" : activeTab === "projects" ? "Seus projetos" : activeTab === "home" ? "ClipForge" : "Gerar novos clipes"}</h2>
-              <p>{ready ? "Revise, edite e exporte os melhores momentos encontrados pela IA." : activeTab === "projects" ? "Continue de onde parou ou encontre uma criação anterior." : activeTab === "home" ? "Transforme vídeos longos em conteúdo pronto para publicar." : "Envie seu vídeo ou cole um link para começar."}</p>
+              <h2>{ready ? "Vídeos gerados" : activeTab === "projects" ? "Seus projetos" : activeTab === "home" ? "ClipForge" : "Gerar novos clipes"}</h2>
+              <p>{ready ? "Revise, edite individualmente e baixe os melhores momentos encontrados pela IA." : activeTab === "projects" ? "Continue de onde parou ou encontre uma criação anterior." : activeTab === "home" ? "Transforme vídeos longos em conteúdo pronto para publicar." : "Envie seu vídeo ou cole um link para começar."}</p>
             </div>
           </div>
 
           <div className="actions">
             <span className="system-status"><i /> Sistema operacional</span>
             {ready && clips.length > 0 ? (
-              <button className="button button-secondary" type="button" onClick={() => clips[0] && api.getDownloadUrl(clips[0].id).then((url) => window.open(url, "_blank"))}>
-                <Download size={15} /> Baixar tudo
+              <button className="button button-secondary" type="button" disabled={downloadingAll} onClick={downloadAllClips}>
+                {downloadingAll ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
+                {downloadingAll ? "Preparando ZIP…" : "Baixar tudo"}
               </button>
             ) : null}
             {ready || activeTab === "projects" ? (
@@ -743,25 +1301,45 @@ export function Dashboard() {
               </div>
             </div>
 
-            {processing ? (
+            {libraryProcessingJob ? (
               <div className="projects-processing-card" aria-live="polite">
                 <div className="projects-processing-copy">
                   <span className="composer-processing-label">
                     <LoaderCircle className="spin" size={14} /> Ainda gerando vídeo
                   </span>
-                  <strong>{project?.name ?? "Seu vídeo está em processamento"}</strong>
+                  <strong>{libraryProcessingProject?.name ?? "Seu vídeo está em processamento"}</strong>
                   <p>Você pode navegar pelos projetos enquanto a ClipForge termina os cortes.</p>
                 </div>
                 <div className="projects-processing-progress">
-                  <ProcessingStatus job={job} uploadProgress={uploadProgress} preview={processingPreview} />
+                  <ProcessingStatus
+                    job={libraryProcessingJob}
+                    uploadProgress={libraryProcessingJob.id === job?.id ? uploadProgress : undefined}
+                    preview={libraryProcessingPreview}
+                  />
                 </div>
-                <button className="button button-secondary button-small" type="button" onClick={() => setActiveTab("create")}>
+                <button
+                  className="button button-secondary button-small"
+                  type="button"
+                  onClick={() => {
+                    if (libraryProcessingProject) void openSavedProject(libraryProcessingProject);
+                    else startNewProject();
+                  }}
+                >
                   Ver geração
                 </button>
               </div>
             ) : null}
 
-            {loadingProjects ? (
+            {projectsLoadError ? (
+              <div className="feature-card projects-error-state" role="alert">
+                <X size={30} />
+                <h3>Não foi possível carregar sua biblioteca</h3>
+                <p>{projectsLoadError}</p>
+                <button className="button button-secondary" type="button" onClick={() => void loadProjectsLibrary()}>
+                  <RefreshCw size={15} /> Tentar novamente
+                </button>
+              </div>
+            ) : loadingProjects ? (
               <LoadingState
                 compact
                 title="Organizando sua biblioteca"
@@ -778,8 +1356,10 @@ export function Dashboard() {
               </div>
             ) : (
               <div className="projects-grid">
-                {filteredProjects.map((p) => (
-                  <article
+                {filteredProjects.map((p) => {
+                  const activeProjectJob = activeJobsByProject.get(p.id);
+                  return (
+                    <article
                     key={p.id}
                     className="saved-video-card"
                     tabIndex={0}
@@ -789,6 +1369,11 @@ export function Dashboard() {
                     }}
                   >
                     <div className="saved-video-portrait">
+                      {activeProjectJob ? (
+                        <span className="saved-video-processing-badge">
+                          <LoaderCircle className="spin" size={12} /> Gerando {activeProjectJob.progress}%
+                        </span>
+                      ) : null}
                       {projectThumbnails[p.id] && projectThumbnailKinds[p.id] === "image" ? (
                         <div
                           className="project-thumb-img"
@@ -819,24 +1404,69 @@ export function Dashboard() {
                       </span>
                     </div>
                     <div className="saved-video-actions" aria-label="Ações do vídeo">
-                      <span title="Data do projeto"><CalendarDays size={14} /></span>
-                      <span title="Abrir clipes"><Scissors size={14} /></span>
-                      <span title="Abrir para baixar"><Download size={14} /></span>
+                      <button
+                        className="open-project-clips-btn"
+                        title="Abrir clipes"
+                        type="button"
+                        aria-label={`Abrir clipes de ${p.name}`}
+                        onClick={(event) => openSavedProjectClips(p, event)}
+                      >
+                        <Scissors size={14} />
+                      </button>
+                      <button
+                        className="rename-project-btn"
+                        title="Renomear vídeo"
+                        type="button"
+                        aria-label={`Renomear ${p.name}`}
+                        onClick={(event) => beginProjectRename(p, event)}
+                      >
+                        <Pencil size={14} />
+                      </button>
                       <button
                         className="delete-project-btn"
                         title="Excluir projeto"
                         type="button"
+                        disabled={deletingProjectIds.has(p.id)}
+                        aria-label={deletingProjectIds.has(p.id) ? "Excluindo projeto" : "Excluir projeto"}
                         onClick={(e) => void deleteSavedProject(p.id, e)}
                       >
                         <Trash2 size={16} />
                       </button>
                     </div>
-                    <h3>{p.name}</h3>
+                    {renamingProjectId === p.id ? (
+                      <div className="saved-video-name-editor" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          autoFocus
+                          value={projectNameDraft}
+                          maxLength={200}
+                          aria-label="Novo nome do vídeo"
+                          onChange={(event) => setProjectNameDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === "Enter") void saveProjectName(p.id, event);
+                            if (event.key === "Escape") setRenamingProjectId(undefined);
+                          }}
+                        />
+                        <button type="button" title="Salvar nome" disabled={!projectNameDraft.trim() || savingProjectName} onClick={(event) => void saveProjectName(p.id, event)}>
+                          {savingProjectName ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />}
+                        </button>
+                        <button type="button" title="Cancelar" disabled={savingProjectName} onClick={(event) => { event.stopPropagation(); setRenamingProjectId(undefined); }}>
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="saved-video-name" type="button" title="Clique para renomear" onClick={(event) => beginProjectRename(p, event)}>
+                        <h3>{p.name}</h3><Pencil size={11} />
+                      </button>
+                    )}
                     <p>
-                      {p._count?.clips ?? 0} clipes · {p.createdAt ? new Date(p.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }) : "Recente"}
+                      {activeProjectJob
+                        ? `${activeProjectJob.progress}% · processamento em andamento`
+                        : `${p.counts?.clips ?? 0} clipes · ${p.createdAt ? new Date(p.createdAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }) : "Recente"}`}
                     </p>
                   </article>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -844,7 +1474,7 @@ export function Dashboard() {
           <div className={`landing-shell ${activeTab === "home" ? "home-screen" : "generation-screen"} ${processing ? "processing-active" : ""}`} id="top">
             <section className="hero-copy landing-hero home-only">
               <span className="landing-hero-eyebrow">FERRAMENTA DE RECORTE DE VÍDEO COM IA</span>
-              <h1>1 vídeo longo, 5 clipes prontos.</h1>
+              <h1>1 vídeo longo, 7 clipes prontos.</h1>
               <p>
                 A ClipForge transforma vídeos longos nos melhores cortes verticais, com
                 legendas, reenquadramento e potencial viral — prontos para publicar.
@@ -897,7 +1527,7 @@ export function Dashboard() {
                           onKeyDown={(event) => {
                             if (event.key === "Enter") {
                               event.preventDefault();
-                              if (sourceUrlInput && !busy && auth.authenticated) requestGeneration("url");
+                              if (sourceUrlInput && !busy && durationLookupStatus !== "loading" && auth.authenticated) requestGeneration("url");
                             }
                           }}
                         />
@@ -906,8 +1536,13 @@ export function Dashboard() {
                     {remoteVideoPreview ? (
                       <SelectedVideoPreview
                         preview={remoteVideoPreview}
+                        durationMs={inputDurationMs}
+                        durationLoading={durationLookupStatus === "loading"}
                         onRemove={() => {
                           setSourceUrlInput("");
+                          setInputDurationMs(0);
+                          setTrimStartSeconds(0);
+                          setTrimEndSeconds(895);
                           urlInputRef.current?.focus();
                         }}
                       />
@@ -926,8 +1561,16 @@ export function Dashboard() {
                         <Globe size={15} /> Google Drive
                       </button>
                     </div>
-                    <p className="source-helper">Use um link HTTPS público ou compartilhável.</p>
-                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!sourceUrlInput || busy || processing || !auth.authenticated} onClick={() => requestGeneration("url")}>
+                    <p className="source-helper" aria-live="polite">
+                      {durationLookupStatus === "loading"
+                        ? "Identificando a duração do vídeo…"
+                        : inputDurationMs > 0
+                          ? `Duração identificada: ${formatSecondsToTime(inputDurationMs / 1_000)}`
+                          : durationLookupStatus === "unavailable"
+                            ? "A duração será confirmada durante a importação."
+                            : "Use um link HTTPS público ou compartilhável."}
+                    </p>
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!sourceUrlInput || busy || processing || durationLookupStatus === "loading"} onClick={() => requestGeneration("url")}>
                       {busy || processing ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
                     </button>
                   </>
@@ -969,6 +1612,12 @@ export function Dashboard() {
                           title: file.name,
                           meta: `${formatBytes(file.size)} · arquivo local`,
                         }}
+                        onDuration={(nextDurationMs) => {
+                          const seconds = Math.max(1, Math.floor(nextDurationMs / 1_000));
+                          setInputDurationMs(seconds * 1_000);
+                          setTrimStartSeconds(0);
+                          setTrimEndSeconds(Math.max(10, seconds));
+                        }}
                         onRemove={clearSelectedFile}
                       />
                     ) : null}
@@ -976,7 +1625,7 @@ export function Dashboard() {
                       <button className="active" type="button" onClick={() => fileInputRef.current?.click()}><CloudUpload size={15} /> Enviar arquivo</button>
                       <button type="button" onClick={() => focusCreateMode("url")}><Link2 size={15} /> Usar link</button>
                     </div>
-                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!file || busy || processing || !auth.authenticated} onClick={() => requestGeneration("file")}>
+                    <button className="button button-primary button-full button-large composer-submit" type="button" disabled={!file || busy || processing} onClick={() => requestGeneration("file")}>
                       {busy || processing ? <LoaderCircle className="spin" /> : <Zap size={18} fill="currentColor" />} Obter clipes em 1 clique <ArrowRight size={18} />
                     </button>
                   </>
@@ -995,7 +1644,7 @@ export function Dashboard() {
               </div>
 
               {!auth.authenticated ? (
-                <div className="auth-notice"><LockKeyhole size={15} /> Entre pelo botão no topo para enviar e acompanhar seus vídeos.</div>
+                <button className="auth-notice" type="button" onClick={auth.openSignIn}><LockKeyhole size={15} /> Entre para enviar e acompanhar seus vídeos.</button>
               ) : null}
 
               {error ? <div className="error-banner" role="alert"><X size={16} /> {error}</div> : null}
@@ -1021,7 +1670,7 @@ export function Dashboard() {
                   <span className="workflow-step-number">01</span>
                   <div className="workflow-card">
                     <div className="workflow-preview workflow-upload-preview">
-                      <img src="/workflow-upload-demo.webp" alt="Demonstração da tela de envio de vídeos da ClipForge" />
+                      <Image src="/workflow-current-upload.png" alt="Tela da ClipForge para enviar um arquivo ou colar o link de um vídeo" width={1600} height={900} sizes="(max-width: 900px) 100vw, 33vw" />
                     </div>
                     <div className="workflow-card-copy">
                       <h3>Envie seu vídeo</h3>
@@ -1034,7 +1683,7 @@ export function Dashboard() {
                   <span className="workflow-step-number">02</span>
                   <div className="workflow-card">
                     <div className="workflow-preview workflow-results-preview">
-                      <img src="/workflow-ai-demo.webp" alt="Demonstração da IA selecionando os melhores cortes e atribuindo scores" />
+                      <Image src="/workflow-current-processing.png" alt="Pipeline da ClipForge processando e analisando um vídeo" width={1600} height={900} sizes="(max-width: 900px) 100vw, 33vw" />
                     </div>
                     <div className="workflow-card-copy">
                       <h3>A IA encontra os melhores cortes</h3>
@@ -1046,12 +1695,12 @@ export function Dashboard() {
                 <article className="workflow-step">
                   <span className="workflow-step-number">03</span>
                   <div className="workflow-card">
-                    <div className="workflow-preview workflow-editor-preview">
-                      <img src="/workflow-editor-demo.webp" alt="Demonstração do editor vertical, controles de legenda e timeline da ClipForge" />
+                    <div className="workflow-preview workflow-download-preview">
+                      <Image src="/workflow-current-results.png" alt="Tela da ClipForge com vários clipes verticais prontos para publicar" width={1600} height={900} sizes="(max-width: 900px) 100vw, 33vw" />
                     </div>
                     <div className="workflow-card-copy">
-                      <h3>Revise e exporte</h3>
-                      <p>Ajuste enquadramento e legendas. Exporte em 9:16, pronto para Shorts, Reels e TikTok.</p>
+                      <h3>Revise, edite e baixe</h3>
+                      <p>Confira cada clipe, ajuste o resultado quando precisar e baixe em formato pronto para publicar.</p>
                     </div>
                   </div>
                 </article>
@@ -1067,7 +1716,7 @@ export function Dashboard() {
                 <p>{clips.length} clipes verticais encontrados e prontos para publicar.</p>
               </div>
               <div style={{ display: "flex", gap: "10px" }}>
-                <button className="button button-ghost" type="button" onClick={() => setActiveTab("projects")}>
+                <button className="button button-ghost" type="button" onClick={openProjects}>
                   <FolderOpen size={16} /> Ver Meus Projetos
                 </button>
                 <button className="button button-secondary" type="button" onClick={startNewProject}>
@@ -1084,9 +1733,17 @@ export function Dashboard() {
                 <div><span className="eyebrow">Seleção de IA com Virality Score</span><h2>Clipes prontos para publicar</h2></div>
                 <span className="muted-copy">Ordenados por potencial viral</span>
               </div>
-              <div className="clip-grid">
-                {clips.map((clip, index) => (
-                  <ClipCard key={clip.id} clip={clip} index={index} durationMs={video?.durationMs ?? durationMs} api={api} onUpdated={refreshClips} />
+              <div className={`clip-grid ${editingClipId ? "clip-grid-single-editor" : ""}`}>
+                {(editingClipId ? clips.filter((clip) => clip.id === editingClipId) : clips).map((clip) => (
+                  <ClipCard
+                    key={clip.id}
+                    clip={clip}
+                    durationMs={video?.durationMs ?? durationMs}
+                    api={api}
+                    editing={editingClipId === clip.id}
+                    onEditingChange={(editing) => setEditingClipId(editing ? clip.id : undefined)}
+                    onUpdated={refreshClips}
+                  />
                 ))}
               </div>
             </section>
@@ -1095,7 +1752,7 @@ export function Dashboard() {
 
         <footer style={{ marginTop: 40 }}>
           <a className="brand brand-footer" href="#top" onClick={(event) => { event.preventDefault(); openHome(); }}>
-            <span className="brand-mark brand-logo-crop"><img src="/clipsforge-logo-gold.png" alt="" /></span>
+            <span className="brand-mark brand-logo-crop"><Image src="/clipsforge-logo-gold.png" alt="" width={256} height={256} /></span>
             ClipForge AI
           </a>
           <span>Seus vídeos sempre salvos no seu histórico · Links temporários</span>
@@ -1112,7 +1769,7 @@ export function Dashboard() {
             <section className="generation-options-dialog" role="dialog" aria-modal="true" aria-labelledby="generation-options-title">
               <div className="generation-options-heading">
                 <div>
-                  <span className="eyebrow"><Sliders size={12} /> Preparar geração</span>
+                  <span className="eyebrow"><Gauge size={12} /> Preparar geração</span>
                   <h2 id="generation-options-title">Como você quer criar os clipes?</h2>
                   <p>Defina o formato e o trecho do vídeo que a IA deve analisar.</p>
                 </div>
@@ -1140,7 +1797,7 @@ export function Dashboard() {
               </div>
 
               <div className="generation-option-section generation-time-section">
-                <div className="generation-option-title"><Clock size={20} /><div><strong>Tempo de processamento <em>Economizador de créditos</em></strong><small>Selecione apenas o trecho que deseja analisar</small></div></div>
+                <div className="generation-option-title"><Clock size={20} /><div><strong>Tempo de processamento <em>Economizador de créditos</em></strong><small>{inputDurationMs > 0 ? `Vídeo com ${formatSecondsToTime(inputDurationMs / 1_000)} · selecione o trecho que deseja analisar` : "Selecione apenas o trecho que deseja analisar"}</small></div></div>
                 <div className="generation-time-labels"><span>{formatSecondsToTime(trimStartSeconds)}</span><span>{formatSecondsToTime(trimEndSeconds)}</span></div>
                 <div className="generation-range">
                   <div className="generation-range-fill" style={{ left: `${(trimStartSeconds / maxTrimLimit) * 100}%`, width: `${((trimEndSeconds - trimStartSeconds) / maxTrimLimit) * 100}%` }} />
@@ -1148,19 +1805,154 @@ export function Dashboard() {
                   <input aria-label="Fim do processamento" type="range" min={10} max={maxTrimLimit} value={Math.min(trimEndSeconds, maxTrimLimit)} onChange={(event) => setTrimEndSeconds(Math.max(Number(event.target.value), trimStartSeconds + 10))} />
                 </div>
                 <div className="generation-range-scale"><span>00:00:00</span><span>{formatSecondsToTime(maxTrimLimit)}</span></div>
+                <div className={`credit-estimate ${insufficientCredits ? "insufficient" : ""}`} role="status">
+                  <div>
+                    <span>Estimativa deste processamento</span>
+                    <strong><Coins size={17} /> {estimatedCredits} créditos</strong>
+                  </div>
+                  <div>
+                    <span>Seu saldo</span>
+                    <strong>{creditBalance === undefined ? "Carregando…" : `${new Intl.NumberFormat("pt-BR").format(creditBalance)} créditos`}</strong>
+                  </div>
+                  <div>
+                    <span>Saldo após gerar</span>
+                    <strong>{creditBalance === undefined ? "—" : `${new Intl.NumberFormat("pt-BR").format(Math.max(0, creditBalance - estimatedCredits))} créditos`}</strong>
+                  </div>
+                  {insufficientCredits ? (
+                    <p>Saldo insuficiente. Escolha um trecho menor ou adquira um plano com mais créditos.</p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="generation-option-section generation-caption-section">
+                <div className="generation-option-title">
+                  <Captions size={20} />
+                  <div>
+                    <strong>Estilo das legendas</strong>
+                    <small>Escolha um preset ou gere os clipes sem legenda.</small>
+                  </div>
+                </div>
+                {captionSelection.enabled ? (
+                  <div className="generation-caption-language">
+                    <div className="generation-caption-language-heading">
+                      <Globe size={18} />
+                      <div>
+                        <strong>Idioma da legenda</strong>
+                        <small>O áudio é detectado automaticamente e a legenda é traduzida para o idioma escolhido.</small>
+                      </div>
+                    </div>
+                    <div className="generation-caption-language-options" role="group" aria-label="Idioma da legenda">
+                      <button
+                        type="button"
+                        className={captionLanguage === "pt" ? "active" : ""}
+                        aria-pressed={captionLanguage === "pt"}
+                        onClick={() => setCaptionLanguage("pt")}
+                      >
+                        <strong>Português</strong>
+                        <span>Legenda em português</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={captionLanguage === "en" ? "active" : ""}
+                        aria-pressed={captionLanguage === "en"}
+                        onClick={() => setCaptionLanguage("en")}
+                      >
+                        <strong>English</strong>
+                        <span>Legenda em inglês</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                <CaptionPresetPicker
+                  value={captionSelection}
+                  onSelect={(selection, presetStyle) => {
+                    setCaptionSelection(selection);
+                    if (presetStyle) {
+                      setCaptionFontSize(presetStyle.fontSize);
+                      setCaptionPosition(presetStyle.position);
+                    }
+                  }}
+                />
+                {captionSelection.enabled ? (
+                  <div className="generation-caption-controls">
+                    <label className="generation-caption-position" htmlFor="generation-caption-position">
+                      <span>
+                        <strong>Posição da legenda</strong>
+                        <small>Escolha onde o texto aparecerá em todos os clipes.</small>
+                      </span>
+                      <select
+                        id="generation-caption-position"
+                        value={captionPosition}
+                        onChange={(event) => setCaptionPosition(event.target.value as CaptionPosition)}
+                      >
+                        <option value="TOP">Topo</option>
+                        <option value="CENTER">Centro</option>
+                        <option value="BOTTOM">Base</option>
+                      </select>
+                    </label>
+                    <div className="generation-caption-size">
+                      <div className="generation-caption-size-heading">
+                        <label htmlFor="generation-caption-font-size">Tamanho da legenda</label>
+                        <output htmlFor="generation-caption-font-size">{captionFontSize} px</output>
+                      </div>
+                      <div className="generation-caption-size-controls">
+                        <span className="generation-caption-size-example small" aria-hidden="true">A</span>
+                        <input
+                          id="generation-caption-font-size"
+                          aria-label="Tamanho da legenda"
+                          type="range"
+                          min={24}
+                          max={96}
+                          step={2}
+                          value={captionFontSize}
+                          onChange={(event) => setCaptionFontSize(Number(event.target.value))}
+                        />
+                        <span className="generation-caption-size-example large" aria-hidden="true">A</span>
+                        <input
+                          aria-label="Tamanho da legenda em pixels"
+                          type="number"
+                          min={24}
+                          max={96}
+                          step={1}
+                          value={captionFontSize}
+                          onChange={(event) => {
+                            const nextSize = Number(event.target.value);
+                            if (Number.isFinite(nextSize)) {
+                              setCaptionFontSize(Math.min(96, Math.max(24, Math.round(nextSize))));
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="generation-caption-size-scale"><span>24 px</span><span>96 px</span></div>
+                      <p>Este tamanho e a posição serão aplicados a todos os clipes gerados.</p>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="generation-option-section generation-music-section">
+                <div className="generation-option-title">
+                  <Music2 size={20} />
+                  <div>
+                    <strong>Música de fundo <em>Opcional</em></strong>
+                    <small>Escolha uma faixa pronta ou envie sua própria música.</small>
+                  </div>
+                </div>
+                <MusicPicker value={backgroundMusic} onChange={setBackgroundMusic} />
               </div>
 
               <div className="generation-options-actions">
                 <button className="button button-secondary" type="button" onClick={() => setGenerationOptionsOpen(false)}>Voltar</button>
-                <button className="button button-primary" type="button" onClick={() => void confirmGeneration()}>
-                  <Zap size={16} fill="currentColor" /> Gerar vídeo
+                <button className="button button-primary" type="button" disabled={insufficientCredits} onClick={() => void confirmGeneration()}>
+                  <Zap size={16} fill="currentColor" /> {insufficientCredits ? "Créditos insuficientes" : "Gerar vídeo"}
                 </button>
+                {insufficientCredits ? <button className="button button-secondary" type="button" onClick={openBillingPanel}>Ver planos</button> : null}
               </div>
             </section>
           </div>
         ) : null}
 
-        {auth.authenticated ? <BillingPanel api={api} open={billingOpen} onClose={closeBilling} /> : null}
+        <BillingPanel api={api} open={billingOpen} onClose={closeBilling} authenticated={auth.authenticated} onRequireAuth={auth.openSignIn} onSummaryChange={setBillingSummary} />
       </main>
     </div>
   );
@@ -1168,9 +1960,15 @@ export function Dashboard() {
 
 function SelectedVideoPreview({
   preview,
+  durationMs = 0,
+  durationLoading = false,
+  onDuration,
   onRemove,
 }: {
   preview: SelectedVideoPreviewData;
+  durationMs?: number;
+  durationLoading?: boolean;
+  onDuration?: (durationMs: number) => void;
   onRemove: () => void;
 }) {
   return (
@@ -1193,7 +1991,10 @@ function SelectedVideoPreview({
             aria-label={`Prévia de ${preview.title}`}
             onLoadedMetadata={(event) => {
               const element = event.currentTarget;
-              if (Number.isFinite(element.duration) && element.duration > 0.2) element.currentTime = 0.1;
+              if (Number.isFinite(element.duration) && element.duration > 0.2) {
+                onDuration?.(element.duration * 1_000);
+                element.currentTime = 0.1;
+              }
             }}
           />
         ) : null}
@@ -1204,7 +2005,10 @@ function SelectedVideoPreview({
       <div className="selected-video-copy">
         <span>Vídeo selecionado</span>
         <strong>{preview.title}</strong>
-        <small>{preview.meta}</small>
+        <small>
+          {preview.meta}
+          {durationLoading ? " · obtendo duração…" : durationMs > 0 ? ` · ${formatSecondsToTime(durationMs / 1_000)}` : ""}
+        </small>
       </div>
       <button className="selected-video-remove" type="button" aria-label="Remover vídeo selecionado" onClick={onRemove}>
         <X size={16} />

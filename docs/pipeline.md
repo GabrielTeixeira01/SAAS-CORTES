@@ -9,7 +9,7 @@ O worker consome dois tipos de job: `process-video` para o fluxo completo e `exp
 - YouTube: chama `yt-dlp --no-playlist` e gera um MP4 local;
 - `ffprobe` valida duração, dimensões, streams e frame rate antes de consumir APIs pagas.
 
-Para manter 5–10 sugestões distintas de pelo menos 30 segundos, a fonte precisa ter no mínimo `quantidade_solicitada × 30s` (150s no fluxo padrão de cinco clipes).
+Para manter 5–12 sugestões distintas de pelo menos 30 segundos, a fonte precisa ter no mínimo `quantidade_solicitada × 30s` (360s no fluxo padrão de 12 clipes).
 
 Comando equivalente do probe:
 
@@ -28,7 +28,9 @@ ffmpeg -hide_banner -loglevel error -nostdin -y \
   -reset_timestamps 1 audio-%04d.mp3
 ```
 
-O helper `apps/worker/python/transcribe.py` chama faster-whisper com `word_timestamps=True` e emite palavras e segmentos no contrato já usado pelo TypeScript. O offset do chunk é somado a cada palavra e a junção é ordenada pela timeline global. Como a segmentação atual não usa sobreposição, não há deduplicação de fronteira; overlap com reconciliação fonética é uma melhoria posterior para fontes com palavras exatamente sobre o corte.
+O helper `apps/worker/python/transcribe.py` chama faster-whisper com `word_timestamps=True` e emite palavras e segmentos no contrato já usado pelo TypeScript. O idioma falado é detectado automaticamente. Para legendas em inglês, o Whisper usa a tarefa `translate`; para legendas em português cujo áudio esteja em outro idioma, os segmentos detectados são traduzidos pela Ollama sem incluir a frase original. A tradução mantém os limites temporais de cada segmento e redistribui os tempos das palavras traduzidas dentro deles.
+
+O offset do chunk é somado a cada palavra e a junção é ordenada pela timeline global. Como a segmentação atual não usa sobreposição, não há deduplicação de fronteira; overlap com reconciliação fonética é uma melhoria posterior para fontes com palavras exatamente sobre o corte.
 
 ## 3. Seleção editorial
 
@@ -36,7 +38,7 @@ A transcrição é compactada em linhas timestampadas e enviada ao endpoint `/ap
 
 1. extração de um único JSON balanceado, sem confiar em texto em volta;
 2. schema Zod com score e campos obrigatórios;
-3. regras de domínio: 5–10 itens, 30–90 s, dentro da duração, sem timestamps invertidos e sem sobreposição substancial.
+3. regras de domínio: 5–12 itens, 30–90 s, dentro da duração, sem timestamps invertidos e sem sobreposição substancial.
 
 O prompt completo e um exemplo estão em [prompt-viral.md](prompt-viral.md).
 

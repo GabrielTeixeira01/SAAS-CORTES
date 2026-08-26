@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseFfprobeJson, parseFrameRate } from "./ffmpeg.js";
 import { mergeTranscriptChunks } from "./transcript.js";
-import { parseViralAnalysis } from "./viral.js";
+import { buildViralMomentsPrompt, parseViralAnalysis } from "./viral.js";
 
 describe("ffprobe parser", () => {
   it("extracts media facts and rational frame rate", () => {
@@ -60,6 +60,7 @@ describe("viral analysis response parser", () => {
     end_timestamp: index * 100 + 45,
     score: 90 - index,
     title: `Momento ${index + 1}`,
+    hook: `Gancho ${index + 1}`,
     justification: "Possui gancho, desenvolvimento e payoff claros.",
   }));
 
@@ -98,5 +99,41 @@ describe("viral analysis response parser", () => {
     expect(() =>
       parseViralAnalysis(JSON.stringify({ moments: invalid }), { videoDurationSeconds: 500 }),
     ).toThrow("overlap too heavily");
+  });
+});
+
+describe("viral analysis prompt", () => {
+  it("requests all 12 moments supported by the processing job", () => {
+    const prompt = buildViralMomentsPrompt({
+      transcript: "[0.000-45.000] Conteudo de teste.",
+      videoDurationSeconds: 500,
+      requestedMoments: 12,
+    });
+
+    expect(prompt).toContain("Select exactly 12 non-overlapping, self-contained excerpts");
+    expect(prompt).toContain("Hook strength and immediacy: 0-25");
+    expect(prompt).toContain("target duration of 35-60 seconds");
+    expect(prompt).toContain("shortlist at least 24 candidate moments");
+    expect(prompt).toContain("correct any violation silently");
+    expect(prompt).toContain("only from timestamp boundaries explicitly supplied");
+    expect(prompt).toContain("Return exactly 12 moments ordered by score descending");
+  });
+
+  it("requires a title and literal opening hook for every moment", () => {
+    const missingHook = Array.from({ length: 5 }, (_, index) => ({
+      start_timestamp: index * 100,
+      end_timestamp: index * 100 + 45,
+      score: 90 - index,
+      title: `Momento ${index + 1}`,
+      hook: `Gancho ${index + 1}`,
+      justification: "Possui gancho, desenvolvimento e payoff claros.",
+    }));
+    delete (missingHook[0] as Partial<(typeof missingHook)[number]>).hook;
+
+    expect(() =>
+      parseViralAnalysis(JSON.stringify({ moments: missingHook }), {
+        videoDurationSeconds: 500,
+      }),
+    ).toThrow();
   });
 });

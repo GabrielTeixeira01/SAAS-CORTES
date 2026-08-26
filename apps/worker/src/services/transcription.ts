@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { CaptionLanguage } from "@clipforge/shared";
 import {
   mergeTranscriptChunks,
   type AudioChunk,
@@ -42,7 +43,7 @@ const bridgeMessageSchema = z.discriminatedUnion("type", [
 
 export type TranscriptionProgress =
   | { phase: "loading-model" | "transcribing" }
-  | { phase: "transcribing"; ratio: number };
+  | { phase: "transcribing" | "translating"; ratio: number };
 
 export interface TranscriptionProcessConfig {
   pythonPath: string;
@@ -50,7 +51,6 @@ export interface TranscriptionProcessConfig {
   model: string;
   device: WorkerEnv["WHISPER_DEVICE"];
   computeType: WorkerEnv["WHISPER_COMPUTE_TYPE"];
-  language?: string;
   timeoutMs: number;
 }
 
@@ -68,7 +68,6 @@ export class LocalTranscriptionService {
       model: env.WHISPER_MODEL,
       device: env.WHISPER_DEVICE,
       computeType: env.WHISPER_COMPUTE_TYPE,
-      ...(env.TRANSCRIPTION_LANGUAGE ? { language: env.TRANSCRIPTION_LANGUAGE } : {}),
       timeoutMs: env.WHISPER_PROCESS_TIMEOUT_MS,
     };
   }
@@ -77,6 +76,7 @@ export class LocalTranscriptionService {
     chunks: readonly AudioChunk[],
     onChunkComplete?: (completed: number, total: number) => Promise<void> | void,
     onProgress?: (progress: TranscriptionProgress) => Promise<void> | void,
+    targetLanguage: CaptionLanguage = "pt",
   ): Promise<TimedTranscript> {
     if (chunks.length === 0) {
       throw new PipelineError("TRANSCRIPTION_WITHOUT_AUDIO_CHUNKS", "No audio chunks were provided");
@@ -146,7 +146,7 @@ export class LocalTranscriptionService {
         model: this.config.model,
         device: this.config.device,
         computeType: this.config.computeType,
-        ...(this.config.language ? { language: this.config.language } : {}),
+        task: targetLanguage === "en" ? "translate" : "transcribe",
         chunks: chunks.map((chunk) => ({
           path: chunk.path,
           offsetSeconds: chunk.offsetSeconds,

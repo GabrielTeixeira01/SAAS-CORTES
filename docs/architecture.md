@@ -37,8 +37,11 @@ O PostgreSQL é a fonte de verdade do status. O BullMQ é o mecanismo de entrega
 | `Video` | fonte e transcrição | origem, object key, metadados, transcript JSON, status |
 | `ProcessingJob` | execução durável | tipo, stage, progress, queue id, attempts, erro, resultado |
 | `Clip` | sugestão e artefato | timestamps, score, justificativa, estilo, revision, output key |
-| `Subscription` | estado espelhado do Stripe | plano, price, status, período, limite mensal |
-| `UsagePeriod` | quota de processamento | segundos incluídos, usados, reservados e excedentes |
+| `Plan` | catálogo comercial | preços mensal/anual e créditos mensais |
+| `Subscription` | estado espelhado do Stripe | plano, ciclo, price, status, período e próxima renovação de créditos |
+| `CreditWallet` | saldo atual por usuário | saldo não negativo e atualização |
+| `CreditTransaction` | razão contábil auditável | débito/crédito, saldo posterior, vídeo, job e chave idempotente |
+| `WebhookEvent` | deduplicação de provedores | provedor, event id, tipo e data de processamento |
 
 O schema completo, índices e relações estão em `packages/database/prisma/schema.prisma`. Bytes ficam no R2; no banco ficam apenas chaves, metadados e JSON pesquisável. URLs assinadas nunca são persistidas porque expiram.
 

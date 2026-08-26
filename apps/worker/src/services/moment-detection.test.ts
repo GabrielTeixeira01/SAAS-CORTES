@@ -16,6 +16,7 @@ const moments = Array.from({ length: 5 }, (_, index) => ({
   end_timestamp: index * 100 + 45,
   score: 90 - index,
   title: `Momento ${index + 1}`,
+  hook: `Gancho ${index + 1}`,
   justification: "Possui gancho, desenvolvimento e payoff claros.",
 }));
 

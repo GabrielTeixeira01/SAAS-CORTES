@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { backgroundMusicSchema } from "./music.js";
+import {
+  captionLanguageSchema,
+  captionPositionSchema,
+  captionSelectionSchema,
+} from "./captions.js";
 
 export const VIDEO_PROCESSING_QUEUE = "video-processing" as const;
 
@@ -42,12 +48,20 @@ export const processVideoJobDataSchema = baseVideoJobDataSchema.extend({
     z.object({ kind: z.literal("UPLOAD"), storageKey: z.string().min(1) }),
     z.object({ kind: z.literal("URL"), url: z.string().url() }),
   ]),
-  requestedClipCount: z.number().int().min(5).max(10).default(5),
+  requestedClipCount: z.number().int().min(5).max(12).default(12),
   outputWidth: z.number().int().positive().max(3840).optional(),
   outputHeight: z.number().int().positive().max(3840).optional(),
   trimStartSeconds: z.number().min(0).optional(),
   trimEndSeconds: z.number().positive().optional(),
-});
+  backgroundMusic: backgroundMusicSchema.nullable().optional(),
+  captions: captionSelectionSchema.optional(),
+  captionLanguage: captionLanguageSchema.default("pt"),
+  captionFontSize: z.number().int().min(24).max(96).optional(),
+  captionPosition: captionPositionSchema.optional(),
+}).refine(
+  (value) => value.trimStartSeconds === undefined || value.trimEndSeconds === undefined || value.trimEndSeconds > value.trimStartSeconds,
+  { message: "trimEndSeconds must be greater than trimStartSeconds", path: ["trimEndSeconds"] },
+);
 export type ProcessVideoJobData = z.infer<typeof processVideoJobDataSchema>;
 
 export const exportClipJobDataSchema = baseVideoJobDataSchema.extend({

@@ -34,5 +34,7 @@ COPY --from=build --chown=node:node /app/packages ./packages
 
 USER node
 EXPOSE 3333
+HEALTHCHECK --interval=30s --timeout=8s --start-period=30s --retries=3 \
+    CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3333}/ready`).then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/api/dist/server.js"]

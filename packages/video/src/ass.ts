@@ -58,6 +58,14 @@ const DEFAULTS = {
   fontWeight: 900,
 };
 
+const CAPTION_SAFE_AREA_RATIO = 270 / 1920;
+
+/** Keeps top/bottom captions in the same relative safe area on every canvas. */
+export function resolveCaptionMarginV(height: number): number {
+  finiteInRange(height, "height", 2, 8_192);
+  return Math.round(height * CAPTION_SAFE_AREA_RATIO);
+}
+
 function finiteInRange(value: number, name: string, minimum: number, maximum: number): number {
   if (!Number.isFinite(value) || value < minimum || value > maximum) {
     throw new Error(`${name} must be between ${minimum} and ${maximum}`);
@@ -159,7 +167,12 @@ export function generateKaraokeAss(
   words: readonly WordTimestamp[],
   input: GenerateAssOptions = {},
 ): string {
-  const options = { ...DEFAULTS, ...input };
+  const outputHeight = input.height ?? DEFAULTS.height;
+  const options = {
+    ...DEFAULTS,
+    ...input,
+    marginV: input.marginV ?? resolveCaptionMarginV(outputHeight),
+  };
   finiteInRange(options.width, "width", 2, 8_192);
   finiteInRange(options.height, "height", 2, 8_192);
   finiteInRange(options.fontSize, "fontSize", 8, 400);

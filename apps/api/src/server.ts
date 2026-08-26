@@ -1,5 +1,6 @@
 import { disconnectDatabase } from "@clipforge/database";
 import { closeQueueConnections } from "@clipforge/queue";
+import { closeStorageConnection } from "@clipforge/storage";
 import { buildApp } from "./app.js";
 import { getEnv } from "./config/env.js";
 
@@ -19,6 +20,7 @@ async function shutdown(signal: string): Promise<void> {
   try {
     await app.close();
     await Promise.allSettled([closeQueueConnections(), disconnectDatabase()]);
+    closeStorageConnection();
   } finally {
     clearTimeout(forced);
   }

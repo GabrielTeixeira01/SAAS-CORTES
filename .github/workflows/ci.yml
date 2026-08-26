@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clipforge
+          POSTGRES_PASSWORD: clipforge
+          POSTGRES_DB: clipforge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clipforge -d clipforge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://clipforge:clipforge@127.0.0.1:5432/clipforge?schema=public
+      AUTH_MODE: local
+      AUTH_JWT_SECRET: ci-only-secret-with-at-least-32-bytes
+      CORS_ORIGINS: http://localhost:3000
+      OLLAMA_API_KEY: ci-test-key
+      EMAIL_NOTIFICATIONS_ENABLED: "false"
+      RUN_CREDIT_INTEGRATION_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:deploy
+      - run: npm run db:validate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run stripe:setup:test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  containers:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            dockerfile: apps/api/Dockerfile
+          - service: worker
+            dockerfile: apps/worker/Dockerfile
+          - service: migrate
+            dockerfile: apps/api/Dockerfile.migrate
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --file ${{ matrix.dockerfile }} --tag clipforge-${{ matrix.service }}:ci .

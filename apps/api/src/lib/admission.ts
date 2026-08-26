@@ -2,21 +2,12 @@ import {
   Prisma,
   ProcessingJobStatus,
   ProcessingJobType,
-  SubscriptionStatus,
   VideoStatus,
+  ensureCreditAccountCurrent,
   prisma,
 } from "@clipforge/database";
 import { AppError } from "@clipforge/shared";
 import { getEnv } from "../config/env.js";
-
-const MINIMUM_PROCESSABLE_SECONDS = 30;
-
-function calendarMonth(now: Date): { start: Date; end: Date } {
-  return {
-    start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
-    end: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
-  };
-}
 
 type AdmissionClient = Prisma.TransactionClient | typeof prisma;
 
@@ -33,32 +24,12 @@ export async function assertUsageAdmission(
   userId: string,
   client: AdmissionClient = prisma,
 ): Promise<void> {
-  const env = getEnv();
-  const now = new Date();
-  const subscription = await client.subscription.findUnique({ where: { userId } });
-  const activeSubscription =
-    subscription &&
-    (subscription.status === SubscriptionStatus.ACTIVE ||
-      subscription.status === SubscriptionStatus.TRIALING) &&
-    subscription.currentPeriodStart &&
-    subscription.currentPeriodEnd &&
-    subscription.currentPeriodStart <= now &&
-    subscription.currentPeriodEnd > now
-      ? subscription
-      : null;
-  const fallbackPeriod = calendarMonth(now);
-  const periodStart = activeSubscription?.currentPeriodStart ?? fallbackPeriod.start;
-  const periodEnd = activeSubscription?.currentPeriodEnd ?? fallbackPeriod.end;
-  const includedSeconds =
-    (activeSubscription?.monthlyMinuteLimit ?? env.FREE_MONTHLY_MINUTES) * 60;
-  const usage = await client.usagePeriod.findUnique({
-    where: { userId_periodStart_periodEnd: { userId, periodStart, periodEnd } },
-  });
-  const committedSeconds = (usage?.usedSeconds ?? 0) + (usage?.reservedSeconds ?? 0);
-  if (includedSeconds - committedSeconds < MINIMUM_PROCESSABLE_SECONDS) {
+  if (client === prisma) await ensureCreditAccountCurrent(userId);
+  const wallet = await client.creditWallet.findUnique({ where: { userId } });
+  if (!wallet || wallet.balance < 1) {
     throw new AppError(
-      "USAGE_LIMIT_EXCEEDED",
-      "There are not enough processing minutes left for another video",
+      "INSUFFICIENT_CREDITS",
+      "Você não tem créditos suficientes para processar outro vídeo",
       402,
     );
   }
@@ -114,13 +85,23 @@ export async function assertUploadCapacity(
 ): Promise<void> {
   const env = getEnv();
   const recent = new Date(Date.now() - env.PENDING_UPLOAD_TTL_HOURS * 60 * 60 * 1_000);
-  const pendingUploads = await client.video.count({
-    where: {
-      project: { userId },
-      status: VideoStatus.UPLOADING,
-      createdAt: { gte: recent },
-    },
-  });
+  const [pendingVideos, pendingMusic] = await Promise.all([
+    client.video.count({
+      where: {
+        project: { userId },
+        status: VideoStatus.UPLOADING,
+        createdAt: { gte: recent },
+      },
+    }),
+    client.musicUpload.count({
+      where: {
+        project: { userId },
+        uploadedAt: null,
+        createdAt: { gte: recent },
+      },
+    }),
+  ]);
+  const pendingUploads = pendingVideos + pendingMusic;
   if (pendingUploads >= env.MAX_PENDING_UPLOADS_PER_USER) {
     throw new AppError(
       "RATE_LIMITED",
@@ -139,7 +120,7 @@ export async function assertStorageCapacity(
   const pendingCutoff = new Date(
     Date.now() - env.PENDING_UPLOAD_TTL_HOURS * 60 * 60 * 1_000,
   );
-  const [videos, clips] = await Promise.all([
+  const [videos, clips, musicUploads] = await Promise.all([
     client.video.aggregate({
       where: {
         project: { userId },
@@ -154,9 +135,17 @@ export async function assertStorageCapacity(
       where: { project: { userId } },
       _sum: { outputSizeBytes: true },
     }),
+    // Count every issued music allocation, including stale pending rows. The
+    // presigned PUT may have succeeded even if the browser never confirmed it.
+    client.musicUpload.aggregate({
+      where: { project: { userId } },
+      _sum: { sizeBytes: true },
+    }),
   ]);
   const usedBytes =
-    (videos._sum.sourceSizeBytes ?? 0n) + (clips._sum.outputSizeBytes ?? 0n);
+    (videos._sum.sourceSizeBytes ?? 0n) +
+    (clips._sum.outputSizeBytes ?? 0n) +
+    (musicUploads._sum.sizeBytes ?? 0n);
   if (usedBytes + BigInt(additionalBytes) > BigInt(env.MAX_STORED_BYTES_PER_USER)) {
     throw new AppError(
       "USAGE_LIMIT_EXCEEDED",

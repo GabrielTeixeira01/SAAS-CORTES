@@ -32,7 +32,7 @@ const stageMessages: Record<string, string> = {
 
 function currentMessage(job: ProcessingJob) {
   if (job.status === "RETRYING") return "Tentando conectar novamente";
-  if (job.status === "QUEUED" && job.progress === 0) return "Aguardando processador disponÃ­vel";
+  if (job.status === "QUEUED" && job.progress === 0) return "Aguardando processador disponível";
   if (job.stage) return stageMessages[job.stage] ?? job.stage;
   const current = [...stages].reverse().find((item) => job.progress >= item.threshold);
   return current?.label ?? "Aguardando um worker disponível";
@@ -50,19 +50,24 @@ export function ProcessingStatus({
   const progress = job?.progress ?? uploadProgress ?? 0;
   const displayProgress = Math.max(0, Math.min(100, progress));
   const elapsedLabel = job?.status === "QUEUED"
-    ? "Seu vÃ­deo estÃ¡ na fila"
+    ? "Seu vídeo está na fila"
     : job?.status === "RETRYING"
-      ? "A origem do vÃ­deo nÃ£o respondeu; nova tentativa em andamento"
+      ? "A origem do vídeo não respondeu; nova tentativa em andamento"
       : job
         ? "Em processamento"
         : "Enviando arquivo";
   const activeStageIndex = displayProgress >= 100
     ? stages.length
     : Math.max(0, stages.reduce((found, stage, index) => displayProgress >= stage.threshold ? index : found, -1));
+  const isLoadingVideo = !job || job.status === "QUEUED" || [
+    "DOWNLOADING",
+    "DOWNLOADING_SOURCE",
+    "PROBING_VIDEO",
+  ].includes(job.stage ?? "");
 
   return (
     <section className="processing-card" aria-live="polite">
-      <div className="processing-preview">
+      <div className={`processing-preview ${isLoadingVideo ? "is-loading-video" : ""}`}>
         {preview?.kind === "image" ? (
           <div
             className="processing-preview-image"
@@ -85,6 +90,15 @@ export function ProcessingStatus({
         ) : null}
         {!preview ? <span className="processing-preview-placeholder"><FileVideo2 size={38} /></span> : null}
         <div className="processing-preview-overlay" />
+        {isLoadingVideo ? (
+          <div className="processing-video-loader" role="status" aria-label="Carregando vídeo">
+            <span className="processing-video-loader-icon"><LoaderCircle size={17} /></span>
+            <span>Carregando vídeo</span>
+            <span className="processing-video-loader-dots" aria-hidden="true">
+              <i /><i /><i />
+            </span>
+          </div>
+        ) : null}
         <div className="processing-preview-badge">
           <LoaderCircle className="spin" size={15} />
           <strong>{displayProgress}%</strong>

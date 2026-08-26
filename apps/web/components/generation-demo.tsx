@@ -15,7 +15,7 @@ export function GenerationDemo() {
           muted
           playsInline
           preload="auto"
-          src="/generation-demo-animation.mp4?v=argentina-cortes-v10-sem-legenda"
+          src="/generation-demo-animation.mp4?v=argentina-cortes-v11-velocidade-normal"
         />
       </div>
     </section>

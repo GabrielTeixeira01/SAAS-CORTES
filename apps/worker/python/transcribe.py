@@ -46,13 +46,13 @@ def word_payload(word: Any) -> dict[str, Any] | None:
 def transcribe_chunk(
     model: WhisperModel,
     chunk: dict[str, Any],
-    language: str | None,
+    task: str,
     completed_duration: float,
     total_duration: float,
 ) -> dict[str, Any]:
     segments_iterator, info = model.transcribe(
         chunk["path"],
-        language=language,
+        task=task,
         word_timestamps=True,
         beam_size=5,
     )
@@ -91,7 +91,7 @@ def transcribe_chunk(
             last_progress = progress
 
     return {
-        "language": info.language,
+        "language": "en" if task == "translate" else info.language,
         "duration": float(info.duration),
         "text": " ".join(text_parts),
         "words": words,
@@ -110,14 +110,16 @@ def main() -> None:
     model = WhisperModel(request["model"], device=device, compute_type=compute_type)
     emit({"type": "status", "phase": "transcribing"})
 
-    language = request.get("language") or None
+    task = request.get("task", "transcribe")
+    if task not in {"transcribe", "translate"}:
+        raise ValueError("The transcription task must be 'transcribe' or 'translate'")
     total_duration = sum(max(float(chunk["durationSeconds"]), 0.001) for chunk in chunks)
     completed_duration = 0.0
     for chunk in chunks:
         response = transcribe_chunk(
             model,
             chunk,
-            language,
+            task,
             completed_duration,
             total_duration,
         )

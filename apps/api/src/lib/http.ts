@@ -26,6 +26,18 @@ export function requireCurrentUser(request: FastifyRequest) {
   return request.currentUser;
 }
 
+export function requireVerifiedUser(request: FastifyRequest) {
+  const user = requireCurrentUser(request);
+  if (user.authProvider === "LOCAL" && !user.emailVerifiedAt) {
+    throw new AppError(
+      "EMAIL_NOT_VERIFIED",
+      "Confirme seu e-mail antes de enviar ou processar vídeos.",
+      403,
+    );
+  }
+  return user;
+}
+
 export function noContent(reply: FastifyReply) {
   return reply.code(204).send();
 }

@@ -10,9 +10,9 @@ MVP de um SaaS que transforma vídeos longos em clipes verticais 9:16. O usuári
 - transcrição local com faster-whisper em chunks de áudio e timestamps por palavra;
 - análise estruturada dos momentos virais com Ollama Cloud, validação Zod e limites de 30–90 s;
 - crop central 9:16, encode H.264/AAC e legendas karaokê queimadas pelo FFmpeg/libass;
-- dashboard Next.js com upload, polling, player, timeline, ajuste dos cortes, estilo de legenda, reexportação e download;
+- dashboard Next.js com upload, polling, player, timeline, edição dos clipes produzidos, nova renderização e download;
 - autenticação Clerk em produção e identidade local explícita em desenvolvimento;
-- assinatura Stripe completa (Checkout, portal e webhook), reserva mensal de minutos e quota de storage;
+- planos Grátis, Iniciante e Pró, carteira atômica de créditos, Checkout/Portal Stripe e webhooks idempotentes;
 - barreiras de admissão por usuário para uploads pendentes, jobs simultâneos e novos vídeos por dia.
 
 ## Estrutura
@@ -20,7 +20,7 @@ MVP de um SaaS que transforma vídeos longos em clipes verticais 9:16. O usuári
 ```text
 apps/
   api/       Fastify: autenticação, projetos, uploads, jobs, clipes e billing
-  web/       Next.js App Router: dashboard e editor de cortes
+  web/       Next.js App Router: dashboard, geração e biblioteca de clipes
   worker/    consumidor BullMQ e orquestração do pipeline de vídeo
 packages/
   database/  schema Prisma e cliente PostgreSQL
@@ -58,7 +58,18 @@ Os dados ficam em `%LOCALAPPDATA%\ClipForge`, fora do repositório e da pasta si
 npm run stop:local
 ```
 
-Depois, abra `http://localhost:3000`. No modo local, `AUTH_MODE=dev` habilita os headers `x-dev-user-*`; o backend rejeita esse modo quando `NODE_ENV=production`.
+Depois, abra `http://localhost:3000`. O projeto usa `AUTH_MODE=local` por padrão: o cadastro e o login são feitos obrigatoriamente por e-mail, as senhas são armazenadas com hash scrypt e as sessões usam um cookie `HttpOnly` cujo token é salvo no banco apenas como hash. Antes de iniciar após uma atualização, execute `npm run db:deploy`. Em produção, defina um `AUTH_JWT_SECRET` aleatório com pelo menos 32 bytes e configure `CORS_ORIGINS` com origens explícitas.
+
+### Login com Google e marca do ClipForge
+
+O botão **Continuar com Google** já usa o OAuth próprio da aplicação. Para ativá-lo, crie um cliente OAuth 2.0 do tipo **Aplicativo da Web** no Google Cloud Console e preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env`.
+
+- adicione a origem JavaScript `https://seu-dominio.com`;
+- adicione a URI de redirecionamento `https://api.seu-dominio.com/v1/auth/google/callback` (localmente, `http://localhost:3333/v1/auth/google/callback`);
+- em **Google Auth Platform → Branding**, use o nome **ClipForge AI** e envie a logo publicada em `https://seu-dominio.com/clipsforge-logo.png`;
+- informe as URLs públicas da página inicial, política de privacidade e termos de uso.
+
+É essa configuração de Branding do Google que faz a logo e o nome do ClipForge aparecerem na tela de consentimento do Google. A tela inicial de login do próprio produto já mostra a marca ClipForge AI.
 
 Para o pipeline real, preencha `OLLAMA_API_KEY` e instale as dependências de `apps/worker/requirements.txt`. O MinIO local usa o console em `http://localhost:9001` e as credenciais do `.env.example`. O modelo faster-whisper é baixado na primeira transcrição e mantido no cache local.
 
@@ -70,7 +81,7 @@ npm test
 npm run build
 ```
 
-Os testes unitários cobrem geração ASS, timestamps, parsing do ffprobe, o processo local de transcrição e validação/retry da resposta da Ollama. Testes de integração que chamam serviços externos e storage não rodam por padrão.
+Os testes unitários cobrem créditos por duração/trecho, geração ASS, timestamps, parsing do ffprobe, transcrição e validação/retry da Ollama. Os testes transacionais de créditos exigem PostgreSQL e rodam com `RUN_CREDIT_INTEGRATION_TESTS=1 npm run test -w @clipforge/database`.
 
 ## Documentação
 
@@ -79,6 +90,7 @@ Os testes unitários cobrem geração ASS, timestamps, parsing do ffprobe, o pro
 - [Pipeline, FFmpeg e legendas](docs/pipeline.md)
 - [Prompt editorial de momentos virais](docs/prompt-viral.md)
 - [Deploy e operação](docs/deployment.md)
+- [Planos, créditos e Stripe](docs/credits-and-billing.md)
 
 ## Limites conscientes do MVP
 

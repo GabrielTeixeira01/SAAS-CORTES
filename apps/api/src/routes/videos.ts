@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
 import type { FastifyPluginAsync } from "fastify";
 import {
   ProcessingJobStatus,
@@ -14,6 +13,7 @@ import {
   AppError,
   completeVideoUploadSchema,
   ingestVideoFromUrlSchema,
+  videoUrlMetadataSchema,
   paginationQuerySchema,
   projectParamsSchema,
   requestVideoUploadSchema,
@@ -30,9 +30,18 @@ import {
   assertUsageAdmission,
   lockUserAdmission,
 } from "../lib/admission.js";
-import { parseWith, requireCurrentUser } from "../lib/http.js";
+import { parseWith, requireCurrentUser, requireVerifiedUser } from "../lib/http.js";
+import { assertBackgroundMusicAvailable } from "../lib/music.js";
 import { findOwnedProject, findOwnedVideo } from "../lib/ownership.js";
 import { presentJob, presentVideo } from "../lib/presenters.js";
+import {
+  canonicalizeYouTubeVideoUrl,
+  resolvePublicRemoteVideoUrl,
+} from "../lib/remote-video-url.js";
+import {
+  inspectRemoteVideo,
+  MetadataInspectionBusyError,
+} from "../lib/video-metadata.js";
 
 const videoInProjectParamsSchema = projectParamsSchema.merge(videoParamsSchema);
 const alreadyProcessingStatuses = new Set<VideoStatus>([
@@ -43,62 +52,6 @@ const alreadyProcessingStatuses = new Set<VideoStatus>([
 
 function normalizeEtag(value: string): string {
   return value.trim().replace(/^"|"$/g, "");
-}
-
-function isPrivateIpv4(hostname: string): boolean {
-  const octets = hostname.split(".").map(Number);
-  if (octets.length !== 4 || octets.some((part) => !Number.isInteger(part))) return false;
-  const [first, second] = octets as [number, number, number, number];
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    first >= 224
-  );
-}
-
-function assertSafeRemoteVideoUrl(value: string): URL {
-  const url = new URL(value);
-  if (url.protocol !== "https:") {
-    throw new AppError("VALIDATION_ERROR", "Only HTTPS video URLs are accepted", 400);
-  }
-  if (url.username || url.password) {
-    throw new AppError("VALIDATION_ERROR", "URLs with embedded credentials are not accepted", 400);
-  }
-  const rawHostname = url.hostname.toLowerCase().replace(/\.$/, "");
-  // WHATWG URL keeps brackets around IPv6 literals in some Node versions.
-  const hostname =
-    rawHostname.startsWith("[") && rawHostname.endsWith("]")
-      ? rawHostname.slice(1, -1)
-      : rawHostname;
-  const blockedHostname =
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local") ||
-    hostname === "metadata.google.internal";
-  const ipVersion = isIP(hostname);
-  const blockedIp =
-    (ipVersion === 4 && isPrivateIpv4(hostname)) ||
-    (ipVersion === 6 &&
-      (hostname === "::" ||
-        hostname === "::1" ||
-        hostname.startsWith("fc") ||
-        hostname.startsWith("fd") ||
-        hostname.startsWith("fe8") ||
-        hostname.startsWith("fe9") ||
-        hostname.startsWith("fea") ||
-        hostname.startsWith("feb") ||
-        hostname.startsWith("ff") ||
-        // IPv4-mapped literals are unnecessary for user-facing video URLs and
-        // are blocked wholesale to avoid alternate encodings of private IPv4.
-        hostname.startsWith("::ffff:")));
-  if (blockedHostname || blockedIp) {
-    throw new AppError("VALIDATION_ERROR", "Private network URLs are not accepted", 400);
-  }
-  return url;
 }
 
 async function markQueueFailure(input: {
@@ -130,9 +83,41 @@ async function markQueueFailure(input: {
 }
 
 export const videoRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.post("/videos/url-metadata", async (request) => {
+    const env = getEnv();
+    requireVerifiedUser(request);
+    const input = parseWith(videoUrlMetadataSchema, request.body);
+
+    try {
+      return await inspectRemoteVideo(input.url, {
+        executable: env.YTDLP_PATH,
+        timeoutMs: env.YTDLP_METADATA_TIMEOUT_MS,
+        maxConcurrency: env.YTDLP_METADATA_MAX_CONCURRENCY,
+      });
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof MetadataInspectionBusyError) {
+        throw new AppError(
+          "RATE_LIMITED",
+          "Video metadata inspection is busy. Please retry shortly.",
+          429,
+        );
+      }
+      request.log.info(
+        { err: error, hostname: new URL(input.url).hostname },
+        "Remote video metadata was unavailable",
+      );
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Não foi possível identificar a duração desse vídeo.",
+        422,
+      );
+    }
+  });
+
   fastify.post("/projects/:projectId/videos/upload-url", async (request, reply) => {
     const env = getEnv();
-    const user = requireCurrentUser(request);
+    const user = requireVerifiedUser(request);
     const { projectId } = parseWith(projectParamsSchema, request.params);
     const input = parseWith(requestVideoUploadSchema, request.body);
     await findOwnedProject(user.id, projectId);
@@ -164,6 +149,11 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     });
     const video = await prisma.$transaction(async (transaction) => {
       await lockUserAdmission(transaction, user.id);
+      const activeProject = await transaction.project.findFirst({
+        where: { id: projectId, userId: user.id, archivedAt: null },
+        select: { id: true },
+      });
+      if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
       await assertUsageAdmission(user.id, transaction);
       await assertUploadCapacity(user.id, transaction);
       await assertStorageCapacity(user.id, input.sizeBytes, transaction);
@@ -192,10 +182,15 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post("/projects/:projectId/videos/:videoId/complete", async (request, reply) => {
-    const user = requireCurrentUser(request);
+    const user = requireVerifiedUser(request);
     const { projectId, videoId } = parseWith(videoInProjectParamsSchema, request.params);
     const input = parseWith(completeVideoUploadSchema, request.body ?? {});
     const video = await findOwnedVideo(user.id, videoId);
+    await assertBackgroundMusicAvailable({
+      music: input.backgroundMusic,
+      userId: user.id,
+      projectId,
+    });
     if (video.projectId !== projectId || video.sourceType !== VideoSourceType.UPLOAD) {
       throw new AppError("NOT_FOUND", "Uploaded video not found in this project", 404);
     }
@@ -254,11 +249,21 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
       ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
       ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
+      ...(input.backgroundMusic !== undefined ? { backgroundMusic: input.backgroundMusic } : {}),
+      ...(input.captions !== undefined ? { captions: input.captions } : {}),
+      captionLanguage: input.captionLanguage,
+      ...(input.captionFontSize !== undefined ? { captionFontSize: input.captionFontSize } : {}),
+      ...(input.captionPosition !== undefined ? { captionPosition: input.captionPosition } : {}),
     };
     let queued;
     try {
       queued = await prisma.$transaction(async (transaction) => {
         await lockUserAdmission(transaction, user.id);
+        const activeProject = await transaction.project.findFirst({
+          where: { id: projectId, userId: user.id, archivedAt: null },
+          select: { id: true },
+        });
+        if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
         await assertUsageAdmission(user.id, transaction);
         await assertJobCapacity(user.id, transaction);
         const updated = await transaction.video.updateMany({
@@ -330,11 +335,17 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post("/projects/:projectId/videos/from-url", async (request, reply) => {
-    const user = requireCurrentUser(request);
+    const user = requireVerifiedUser(request);
     const { projectId } = parseWith(projectParamsSchema, request.params);
     const input = parseWith(ingestVideoFromUrlSchema, request.body);
-    const url = assertSafeRemoteVideoUrl(input.url);
+    const canonicalYouTubeUrl = canonicalizeYouTubeVideoUrl(input.url);
+    const url = await resolvePublicRemoteVideoUrl((canonicalYouTubeUrl ?? new URL(input.url)).href);
     await findOwnedProject(user.id, projectId);
+    await assertBackgroundMusicAvailable({
+      music: input.backgroundMusic,
+      userId: user.id,
+      projectId,
+    });
     await Promise.all([assertUsageAdmission(user.id), assertJobCapacity(user.id)]);
 
     const videoId = randomUUID();
@@ -350,9 +361,19 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
       ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
       ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
+      ...(input.backgroundMusic !== undefined ? { backgroundMusic: input.backgroundMusic } : {}),
+      ...(input.captions !== undefined ? { captions: input.captions } : {}),
+      captionLanguage: input.captionLanguage,
+      ...(input.captionFontSize !== undefined ? { captionFontSize: input.captionFontSize } : {}),
+      ...(input.captionPosition !== undefined ? { captionPosition: input.captionPosition } : {}),
     };
     const created = await prisma.$transaction(async (transaction) => {
       await lockUserAdmission(transaction, user.id);
+      const activeProject = await transaction.project.findFirst({
+        where: { id: projectId, userId: user.id, archivedAt: null },
+        select: { id: true },
+      });
+      if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
       await assertUsageAdmission(user.id, transaction);
       await assertJobCapacity(user.id, transaction);
       const video = await transaction.video.create({
