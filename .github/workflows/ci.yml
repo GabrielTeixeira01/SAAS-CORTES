@@ -41,7 +41,7 @@ jobs:
       EMAIL_NOTIFICATIONS_ENABLED: "false"
       RUN_CREDIT_INTEGRATION_TESTS: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -71,5 +71,5 @@ jobs:
           - service: migrate
             dockerfile: apps/api/Dockerfile.migrate
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build --file ${{ matrix.dockerfile }} --tag clipforge-${{ matrix.service }}:ci .
