@@ -1,0 +1,119 @@
+import { Queue, type JobsOptions } from "bullmq";
+import { Redis } from "ioredis";
+import {
+  VIDEO_PROCESSING_QUEUE,
+  type ExportClipJobData,
+  type ProcessVideoJobData,
+  type VideoJobName as VideoJobNameType,
+} from "@clipforge/shared";
+
+export {
+  VIDEO_PROCESSING_QUEUE,
+  exportClipJobDataSchema,
+  jobProgressSchema,
+  processVideoJobDataSchema,
+  processingFailureSchema,
+  videoJobNameSchema,
+} from "@clipforge/shared";
+export type {
+  ExportClipJobData,
+  ExportClipJobResult,
+  JobProgress,
+  ProcessVideoJobData,
+  ProcessVideoJobResult,
+  ProcessingFailure,
+} from "@clipforge/shared";
+export type { VideoJobName as VideoJobNameType } from "@clipforge/shared";
+
+export const VideoJobNames = {
+  PROCESS_VIDEO: "process-video",
+  EXPORT_CLIP: "export-clip",
+} as const satisfies Record<string, VideoJobNameType>;
+
+// Singular alias keeps worker call sites terse (`VideoJobName.PROCESS_VIDEO`).
+export const VideoJobName = VideoJobNames;
+
+export type VideoQueueJobData = ProcessVideoJobData | ExportClipJobData;
+
+let producerConnection: Redis | undefined;
+let videoQueue: Queue<VideoQueueJobData, unknown, VideoJobNameType> | undefined;
+
+function redisUrl(): string {
+  const value = process.env.REDIS_URL;
+  if (!value) throw new Error("REDIS_URL is required to use the processing queue");
+  return value;
+}
+
+/** Workers must own a distinct connection because BullMQ uses blocking commands. */
+export function createQueueConnection(): Redis {
+  return new Redis(redisUrl(), {
+    maxRetriesPerRequest: null,
+    enableReadyCheck: false,
+    lazyConnect: true,
+  });
+}
+
+function getProducerConnection(): Redis {
+  producerConnection ??= new Redis(redisUrl(), {
+    maxRetriesPerRequest: 3,
+    enableReadyCheck: true,
+    lazyConnect: true,
+  });
+  return producerConnection;
+}
+
+export function getVideoQueue(): Queue<VideoQueueJobData, unknown, VideoJobNameType> {
+  videoQueue ??= new Queue<VideoQueueJobData, unknown, VideoJobNameType>(
+    VIDEO_PROCESSING_QUEUE,
+    {
+      connection: getProducerConnection(),
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: "exponential", delay: 5_000 },
+        removeOnComplete: { age: 86_400, count: 5_000 },
+        removeOnFail: { age: 604_800, count: 10_000 },
+      },
+    },
+  );
+  return videoQueue;
+}
+
+export async function checkQueueConnection(): Promise<void> {
+  const connection = getProducerConnection();
+  if (connection.status === "wait") await connection.connect();
+  const response = await connection.ping();
+  if (response !== "PONG") throw new Error("Redis readiness check returned an unexpected response");
+}
+
+const durableJobOptions = (jobId: string): JobsOptions => ({
+  jobId,
+  attempts: 3,
+  backoff: { type: "exponential", delay: 5_000 },
+  removeOnComplete: { age: 86_400, count: 5_000 },
+  removeOnFail: { age: 604_800, count: 10_000 },
+});
+
+export async function enqueueProcessVideo(data: ProcessVideoJobData): Promise<void> {
+  await getVideoQueue().add(
+    VideoJobNames.PROCESS_VIDEO,
+    data,
+    durableJobOptions(data.jobId),
+  );
+}
+
+export async function enqueueExportClip(data: ExportClipJobData): Promise<void> {
+  await getVideoQueue().add(
+    VideoJobNames.EXPORT_CLIP,
+    data,
+    durableJobOptions(data.jobId),
+  );
+}
+
+export async function closeQueueConnections(): Promise<void> {
+  const queue = videoQueue;
+  const connection = producerConnection;
+  videoQueue = undefined;
+  producerConnection = undefined;
+  await queue?.close();
+  if (connection?.status !== "end") await connection?.quit();
+}

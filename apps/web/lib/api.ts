@@ -1,0 +1,562 @@
+import type {
+  BillingSummary,
+  BackgroundMusic,
+  CaptionLanguage,
+  CaptionPosition,
+  CaptionSelection,
+  CaptionWord,
+  Clip,
+  CheckoutSession,
+  ProcessingJob,
+  Project,
+  MusicUploadTicket,
+  SubtitleStyle,
+  UploadTicket,
+  Video,
+  VideoEffects,
+} from "./types";
+
+type RequestAuth = {
+  getToken: () => Promise<string | null>;
+  devUserId?: string;
+};
+
+export type ProcessingOptions = {
+  outputWidth?: number;
+  outputHeight?: number;
+  trimStartSeconds?: number;
+  trimEndSeconds?: number;
+  backgroundMusic?: BackgroundMusic | null;
+  captions?: CaptionSelection;
+  captionLanguage?: CaptionLanguage;
+  captionFontSize?: number;
+  captionPosition?: CaptionPosition;
+};
+
+export type RemoteVideoMetadata = {
+  durationSeconds: number;
+  title: string | null;
+  thumbnailUrl: string | null;
+};
+
+type ApiErrorBody = {
+  code?: string;
+  message?: string;
+  error?: string | { code?: string; message?: string };
+};
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | undefined,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+type ApiVideo = Partial<Video> & {
+  id: string;
+  projectId: string;
+  filename?: string | null;
+  durationSeconds?: number | null;
+  status: string;
+};
+
+type ApiJob = Omit<Partial<ProcessingJob>, "progress"> & {
+  id: string;
+  status: string;
+  progress?: number | { percent?: number; stage?: string | null; message?: string | null };
+  error?: { code?: string | null; message?: string | null } | null;
+};
+
+type ApiClip = Partial<Clip> & {
+  id: string;
+  videoId: string;
+  ordinal?: number;
+  startSeconds?: number;
+  endSeconds?: number;
+  viralScore?: number;
+  justification?: string | null;
+  status: string;
+};
+
+const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333").replace(
+  /\/$/,
+  "",
+);
+
+function abortedUploadError(): DOMException {
+  return new DOMException("Upload cancelado.", "AbortError");
+}
+
+async function uploadWithXhr({
+  url,
+  headers,
+  file,
+  onProgress,
+  rejectedMessage,
+  interruptedMessage,
+  signal,
+}: {
+  url: string;
+  headers: Record<string, string>;
+  file: File;
+  onProgress: (value: number) => void;
+  rejectedMessage: (status: number) => string;
+  interruptedMessage: string;
+  signal?: AbortSignal;
+}): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortedUploadError());
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const abortUpload = () => xhr.abort();
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", abortUpload);
+      callback();
+    };
+
+    xhr.open("PUT", url);
+    Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) finish(resolve);
+      else finish(() => reject(new Error(rejectedMessage(xhr.status))));
+    });
+    xhr.addEventListener("error", () => finish(() => reject(new Error(interruptedMessage))));
+    xhr.addEventListener("abort", () => finish(() => reject(abortedUploadError())));
+    signal?.addEventListener("abort", abortUpload, { once: true });
+    xhr.send(file);
+  });
+}
+
+function unwrap<T>(payload: T | { data: T }): T {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "data" in payload &&
+    (payload as { data?: T }).data !== undefined
+  ) {
+    return (payload as { data: T }).data;
+  }
+  return payload as T;
+}
+
+function normalizeVideo(video: ApiVideo): Video {
+  return {
+    id: video.id,
+    projectId: video.projectId,
+    originalName: video.originalName ?? video.filename ?? null,
+    sourceUrl: video.sourceUrl ?? null,
+    durationMs:
+      video.durationMs ??
+      (video.durationSeconds === null || video.durationSeconds === undefined
+        ? null
+        : Math.round(video.durationSeconds * 1_000)),
+    status: video.status,
+  };
+}
+
+function normalizeJob(job: ApiJob): ProcessingJob {
+  const progress =
+    typeof job.progress === "number" ? job.progress : (job.progress?.percent ?? 0);
+  const progressObject = typeof job.progress === "object" ? job.progress : undefined;
+  const errorCode = job.errorCode ?? job.error?.code ?? null;
+  const rawErrorMessage = job.errorMessage ?? job.error?.message ?? null;
+  const friendlyErrorMessage = errorCode === "YTDLP_DOWNLOAD_FAILED"
+    ? "Não foi possível baixar o vídeo pela plataforma de origem. Verifique o link ou tente enviar o arquivo diretamente."
+    : rawErrorMessage;
+  return {
+    id: job.id,
+    projectId: job.projectId ?? null,
+    videoId: job.videoId ?? null,
+    clipId: job.clipId ?? null,
+    status: job.status,
+    progress,
+    stage: job.stage ?? progressObject?.message ?? progressObject?.stage ?? null,
+    errorCode,
+    errorMessage: friendlyErrorMessage,
+  };
+}
+
+function normalizeClip(clip: ApiClip): Clip {
+  return {
+    id: clip.id,
+    projectId: clip.projectId ?? "",
+    videoId: clip.videoId,
+    title: clip.title ?? `Clip ${clip.ordinal ?? ""}`.trim(),
+    startMs: clip.startMs ?? Math.round((clip.startSeconds ?? 0) * 1_000),
+    endMs: clip.endMs ?? Math.round((clip.endSeconds ?? 0) * 1_000),
+    score: clip.score ?? clip.viralScore ?? 0,
+    rationale: clip.rationale ?? clip.justification ?? null,
+    status: clip.status,
+    output: clip.output ?? null,
+    subtitleStyle: clip.subtitleStyle ?? null,
+    captions: clip.captions ?? { enabled: true, presetId: "KARAOKE" },
+    backgroundMusic: clip.backgroundMusic ?? null,
+    effects: clip.effects,
+  };
+}
+
+export class ApiClient {
+  constructor(private readonly auth: RequestAuth) {}
+
+  private async fetchResponse(path: string, init: RequestInit = {}): Promise<Response> {
+    const token = await this.auth.getToken();
+    const headers = new Headers(init.headers);
+    headers.set("accept", "application/json");
+    if (init.body && !(init.body instanceof FormData)) {
+      headers.set("content-type", "application/json");
+    }
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    if (!token && this.auth.devUserId) headers.set("x-dev-user-id", this.auth.devUserId);
+
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, {
+        ...init,
+        headers,
+        cache: "no-store",
+        credentials: "include",
+      });
+    } catch (cause) {
+      if (init.signal?.aborted) throw cause;
+      throw new Error(
+        "Não foi possível conectar ao servidor de processamento. Aguarde alguns segundos e tente novamente.",
+        { cause },
+      );
+    }
+
+    if (!response.ok) {
+      let body: ApiErrorBody | undefined;
+      try {
+        body = (await response.json()) as ApiErrorBody;
+      } catch {
+        // Keep the HTTP fallback below when a proxy returns plain text.
+      }
+      const nested = typeof body?.error === "object" ? body.error.message : body?.error;
+      const code = typeof body?.error === "object" ? body.error.code : body?.code;
+      throw new ApiRequestError(
+        body?.message ?? nested ?? `A API respondeu com HTTP ${response.status}.`,
+        code,
+        response.status,
+      );
+    }
+
+    return response;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.fetchResponse(path, init);
+
+    if (response.status === 204) return undefined as T;
+    return unwrap((await response.json()) as T | { data: T });
+  }
+
+  async createProject(name: string, signal?: AbortSignal): Promise<Project> {
+    const response = await this.request<Project | { project: Project }>("/v1/projects", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+      signal,
+    });
+    return "project" in response ? response.project : response;
+  }
+
+  async listProjects(): Promise<Project[]> {
+    const response = await this.request<{ projects?: Project[] } | Project[]>("/v1/projects");
+    if (Array.isArray(response)) return response;
+    return response.projects ?? [];
+  }
+
+  async renameProject(projectId: string, name: string): Promise<Project> {
+    const response = await this.request<Project | { project: Project }>(`/v1/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    return "project" in response ? response.project : response;
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    await this.request<void>(`/v1/projects/${projectId}`, { method: "DELETE" });
+  }
+
+  async getProject(projectId: string): Promise<{ project: Project; videos: Video[] }> {
+    const response = await this.request<{ project: Project; videos?: ApiVideo[] }>(
+      `/v1/projects/${projectId}`,
+    );
+    return {
+      project: response.project,
+      videos: (response.videos ?? []).map(normalizeVideo),
+    };
+  }
+
+  async getVideo(videoId: string): Promise<Video> {
+    const response = await this.request<ApiVideo | { video: ApiVideo }>(`/v1/videos/${videoId}`);
+    return normalizeVideo("video" in response ? response.video : response);
+  }
+
+  async createUpload(
+    projectId: string,
+    file: Pick<File, "name" | "size" | "type">,
+    signal?: AbortSignal,
+  ): Promise<UploadTicket> {
+    const response = await this.request<
+      UploadTicket | { video: ApiVideo; upload: { url: string; headers?: Record<string, string> } }
+    >(`/v1/projects/${projectId}/videos/upload-url`, {
+      method: "POST",
+      body: JSON.stringify({
+        filename: file.name,
+        sizeBytes: file.size,
+        mimeType: file.type || "video/mp4",
+      }),
+      signal,
+    });
+
+    if ("upload" in response) {
+      return {
+        video: normalizeVideo(response.video),
+        uploadUrl: response.upload.url,
+        ...(response.upload.headers ? { headers: response.upload.headers } : {}),
+      };
+    }
+    return response;
+  }
+
+  async uploadFile(ticket: UploadTicket, file: File, onProgress: (value: number) => void, signal?: AbortSignal) {
+    await uploadWithXhr({
+      url: ticket.uploadUrl,
+      headers: ticket.headers ?? { "content-type": file.type || "video/mp4" },
+      file,
+      onProgress,
+      rejectedMessage: (status) => `O storage recusou o upload (HTTP ${status}).`,
+      interruptedMessage: "O upload foi interrompido.",
+      signal,
+    });
+  }
+
+  async inspectVideoUrl(url: string): Promise<RemoteVideoMetadata> {
+    return this.request<RemoteVideoMetadata>("/v1/videos/url-metadata", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+  }
+
+  async createMusicUpload(projectId: string, file: File, signal?: AbortSignal): Promise<MusicUploadTicket> {
+    const lowerName = file.name.toLowerCase();
+    const fallbackType = lowerName.endsWith(".wav")
+      ? "audio/wav"
+      : lowerName.endsWith(".m4a")
+        ? "audio/mp4"
+        : lowerName.endsWith(".ogg")
+          ? "audio/ogg"
+          : "audio/mpeg";
+    const response = await this.request<{
+      music: { storageKey: string; filename: string };
+      upload: { url: string; headers?: Record<string, string> };
+    }>(`/v1/projects/${projectId}/music/upload-url`, {
+      method: "POST",
+      body: JSON.stringify({
+        filename: file.name,
+        sizeBytes: file.size,
+        mimeType: file.type || fallbackType,
+      }),
+      signal,
+    });
+    return {
+      storageKey: response.music.storageKey,
+      filename: response.music.filename,
+      uploadUrl: response.upload.url,
+      ...(response.upload.headers ? { headers: response.upload.headers } : {}),
+    };
+  }
+
+  async uploadMusicFile(
+    ticket: MusicUploadTicket,
+    file: File,
+    onProgress: (value: number) => void = () => undefined,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await uploadWithXhr({
+      url: ticket.uploadUrl,
+      headers: ticket.headers ?? { "content-type": file.type || "audio/mpeg" },
+      file,
+      onProgress,
+      rejectedMessage: (status) => `O storage recusou a música (HTTP ${status}).`,
+      interruptedMessage: "O upload da música foi interrompido.",
+      signal,
+    });
+  }
+
+  async completeUpload(projectId: string, videoId: string, options: ProcessingOptions = {}, signal?: AbortSignal): Promise<ProcessingJob> {
+    const response = await this.request<ApiJob | { job: ApiJob }>(
+      `/v1/projects/${projectId}/videos/${videoId}/complete`,
+      { method: "POST", body: JSON.stringify({ requestedClipCount: 12, ...options }), signal },
+    );
+    return normalizeJob("job" in response ? response.job : response);
+  }
+
+  async createFromUrl(projectId: string, url: string, options: ProcessingOptions = {}, signal?: AbortSignal): Promise<{ video: Video; job: ProcessingJob }> {
+    const response = await this.request<{ video: ApiVideo; job: ApiJob }>(`/v1/projects/${projectId}/videos/from-url`, {
+      method: "POST",
+      body: JSON.stringify({ url, requestedClipCount: 12, ...options }),
+      signal,
+    });
+    return { video: normalizeVideo(response.video), job: normalizeJob(response.job) };
+  }
+
+  async getJob(jobId: string): Promise<ProcessingJob> {
+    const response = await this.request<ApiJob | { job: ApiJob }>(`/v1/jobs/${jobId}`);
+    return normalizeJob("job" in response ? response.job : response);
+  }
+
+  async cancelJob(jobId: string): Promise<ProcessingJob> {
+    const response = await this.request<ApiJob | { job: ApiJob }>(`/v1/jobs/${jobId}/cancel`, { method: "POST" });
+    return normalizeJob("job" in response ? response.job : response);
+  }
+
+  async listClips(projectId: string): Promise<Clip[]> {
+    const response = await this.request<ApiClip[] | { clips: ApiClip[] }>(
+      `/v1/projects/${projectId}/clips`,
+    );
+    const clips = Array.isArray(response) ? response : response.clips;
+    return clips.map(normalizeClip).sort((a, b) => b.score - a.score);
+  }
+
+  async getSourceUrl(videoId: string): Promise<string> {
+    const response = await this.request<{ url: string }>(`/v1/videos/${videoId}/source-url`);
+    return response.url;
+  }
+
+  async getDownloadUrl(clipId: string): Promise<string> {
+    const response = await this.request<{ url: string }>(`/v1/clips/${clipId}/download-url`);
+    return response.url;
+  }
+
+  getProjectClipsDownloadUrl(projectId: string): string {
+    return `${API_URL}/v1/projects/${encodeURIComponent(projectId)}/clips/download-all`;
+  }
+  async getShareFile(clipId: string, filename: string): Promise<File> {
+    const response = await this.fetchResponse(`/v1/clips/${clipId}/share-file`);
+    const blob = await response.blob();
+    return new File([blob], filename, { type: blob.type || "video/mp4" });
+  }
+
+  async listActiveJobs(): Promise<ProcessingJob[]> {
+    const response = await this.request<{ jobs?: ApiJob[] } | ApiJob[]>("/v1/jobs/active");
+    const jobs = Array.isArray(response) ? response : (response.jobs ?? []);
+    return jobs.map(normalizeJob);
+  }
+
+  async listProjectJobs(projectId: string): Promise<ProcessingJob[]> {
+    const response = await this.request<{ jobs?: ApiJob[] } | ApiJob[]>(
+      `/v1/projects/${projectId}/jobs`,
+    );
+    const jobs = Array.isArray(response) ? response : (response.jobs ?? []);
+    return jobs.map(normalizeJob);
+  }
+
+  async getCaptionWords(clipId: string): Promise<CaptionWord[]> {
+    const response = await this.request<{ words: CaptionWord[] }>(
+      `/v1/clips/${clipId}/caption-words`,
+    );
+    return response.words;
+  }
+
+  async updateClip(
+    clipId: string,
+    input: {
+      startMs: number;
+      endMs: number;
+      subtitleStyle: SubtitleStyle;
+      backgroundMusic: BackgroundMusic | null;
+      captions: CaptionSelection;
+      effects?: VideoEffects;
+    },
+  ): Promise<Clip> {
+    const response = await this.request<ApiClip | { clip: ApiClip }>(`/v1/clips/${clipId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        startSeconds: input.startMs / 1_000,
+        endSeconds: input.endMs / 1_000,
+        subtitleStyle: input.subtitleStyle,
+        backgroundMusic: input.backgroundMusic,
+        captions: input.captions,
+        ...(input.effects ? { effects: input.effects } : {}),
+      }),
+    });
+    return normalizeClip("clip" in response ? response.clip : response);
+  }
+
+  async renameClip(clipId: string, title: string): Promise<Clip> {
+    const response = await this.request<ApiClip | { clip: ApiClip }>(`/v1/clips/${clipId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+    return normalizeClip("clip" in response ? response.clip : response);
+  }
+
+  async exportClip(clipId: string): Promise<ProcessingJob> {
+    const response = await this.request<ApiJob | { job: ApiJob }>(
+      `/v1/clips/${clipId}/export`,
+      { method: "POST" },
+    );
+    return normalizeJob("job" in response ? response.job : response);
+  }
+
+  async splitClip(clipId: string, positionMs: number): Promise<{ left: Clip; right: Clip }> {
+    const response = await this.request<{ left: ApiClip; right: ApiClip }>(
+      `/v1/clips/${clipId}/split`,
+      {
+        method: "POST",
+        body: JSON.stringify({ positionSeconds: positionMs / 1_000 }),
+      },
+    );
+    return {
+      left: normalizeClip(response.left),
+      right: normalizeClip(response.right),
+    };
+  }
+
+  async getBillingSummary(): Promise<BillingSummary> {
+    return this.request<BillingSummary>("/v1/billing/subscription");
+  }
+
+  async getBillingPlans(): Promise<{ plans: import("./types").BillingPlan[] }> {
+    return this.request<{ plans: import("./types").BillingPlan[] }>("/v1/billing/plans");
+  }
+
+  async createCheckout(
+    plan: "STARTER" | "PRO",
+    billingCycle: "MONTHLY" | "ANNUAL",
+    returnOrigin: string,
+  ): Promise<CheckoutSession> {
+    const origin = new URL(returnOrigin).origin;
+    return this.request<CheckoutSession>("/v1/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify({
+        plan,
+        billingCycle,
+        successUrl: `${origin}/?checkout=success`,
+        cancelUrl: `${origin}/?checkout=canceled`,
+      }),
+    });
+  }
+
+  async createBillingPortal(returnOrigin: string): Promise<{ url: string }> {
+    const origin = new URL(returnOrigin).origin;
+    return this.request<{ url: string }>("/v1/billing/portal", {
+      method: "POST",
+      body: JSON.stringify({ returnUrl: `${origin}/?checkout=portal` }),
+    });
+  }
+}
