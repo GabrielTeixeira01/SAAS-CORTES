@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 
 WORKDIR /app
 COPY package.json package-lock.json* tsconfig.base.json ./
@@ -18,7 +18,7 @@ RUN npm run build -w @clipforge/database \
     && npm run build -w @clipforge/worker
 RUN npm prune --omit=dev
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 
 ARG WHISPER_MODEL=small
 
