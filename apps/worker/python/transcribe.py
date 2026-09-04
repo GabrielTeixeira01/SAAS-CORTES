@@ -54,7 +54,12 @@ def transcribe_chunk(
         chunk["path"],
         task=task,
         word_timestamps=True,
-        beam_size=5,
+        # Three beams retain good accuracy with less inference work.
+        beam_size=3,
+        # Skip silence and isolate hypotheses between independent audio chunks.
+        vad_filter=True,
+        vad_parameters={'min_silence_duration_ms': 500},
+        condition_on_previous_text=False,
     )
 
     segments: list[dict[str, Any]] = []

@@ -6,7 +6,10 @@ import {
 } from "@clipforge/shared";
 
 export function presentProject(
-  project: Project & { _count?: { videos: number; clips: number }; videos?: Array<Pick<Video, "processedAt" | "status">> },
+  project: Project & {
+    _count?: { videos: number; clips: number };
+    videos?: Array<Pick<Video, "processedAt" | "status">>;
+  },
 ) {
   const latestProcessedAt = project.videos?.[0]?.processedAt;
   return {
@@ -17,7 +20,13 @@ export function presentProject(
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
     ...(project._count ? { counts: project._count } : {}),
-    ...(latestProcessedAt ? { expiresAt: new Date(latestProcessedAt.getTime() + 7 * 24 * 60 * 60 * 1_000) } : {}),
+    ...(latestProcessedAt
+      ? {
+          expiresAt: new Date(
+            latestProcessedAt.getTime() + 7 * 24 * 60 * 60 * 1_000,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -31,12 +40,16 @@ export function presentVideo(video: Video) {
     filename: video.originalFilename,
     mimeType: video.sourceMimeType,
     sizeBytes: video.sourceSizeBytes?.toString() ?? null,
-    durationSeconds: video.durationMs === null ? null : video.durationMs / 1_000,
+    durationSeconds:
+      video.durationMs === null ? null : video.durationMs / 1_000,
     width: video.width,
     height: video.height,
     failure:
       video.failureCode || video.failureMessage
-        ? { code: video.failureCode ?? "PROCESSING_FAILED", message: video.failureMessage }
+        ? {
+            code: video.failureCode ?? "PROCESSING_FAILED",
+            message: video.failureMessage,
+          }
         : null,
     uploadedAt: video.uploadedAt,
     processedAt: video.processedAt,
@@ -45,7 +58,10 @@ export function presentVideo(video: Video) {
   };
 }
 
-export function presentJob(job: ProcessingJob) {
+export function presentJob(
+  job: ProcessingJob,
+  queue?: { position: number | null; estimatedWaitSeconds: number | null },
+) {
   return {
     id: job.id,
     projectId: job.projectId,
@@ -61,7 +77,10 @@ export function presentJob(job: ProcessingJob) {
     maxAttempts: job.maxAttempts,
     error:
       job.errorCode || job.errorMessage
-        ? { code: job.errorCode ?? "PROCESSING_FAILED", message: job.errorMessage }
+        ? {
+            code: job.errorCode ?? "PROCESSING_FAILED",
+            message: job.errorMessage,
+          }
         : null,
     result: job.result,
     enqueuedAt: job.enqueuedAt,
@@ -69,12 +88,15 @@ export function presentJob(job: ProcessingJob) {
     finishedAt: job.finishedAt,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,
+    queue: queue ?? null,
   };
 }
 
 export function presentClip(clip: Clip) {
   const renderSettings = clip.renderSettings as Record<string, unknown> | null;
-  const presetResult = captionPresetIdSchema.safeParse(renderSettings?.captionPresetId);
+  const presetResult = captionPresetIdSchema.safeParse(
+    renderSettings?.captionPresetId,
+  );
   const effectsResult = videoEffectsSchema.safeParse(renderSettings?.effects);
   return {
     id: clip.id,
@@ -108,10 +130,12 @@ export function presentClip(clip: Clip) {
       highlightColor: clip.captionHighlightColor,
       outlineColor: clip.captionOutlineColor,
       position: clip.captionPosition,
-      ...((clip.renderSettings as Record<string, unknown> | null)?.outlineWidth === undefined
+      ...((clip.renderSettings as Record<string, unknown> | null)
+        ?.outlineWidth === undefined
         ? {}
         : {
-            outlineWidth: (clip.renderSettings as Record<string, unknown>).outlineWidth,
+            outlineWidth: (clip.renderSettings as Record<string, unknown>)
+              .outlineWidth,
           }),
     },
     captions: {
@@ -122,7 +146,10 @@ export function presentClip(clip: Clip) {
     effects: effectsResult.success ? effectsResult.data : DEFAULT_VIDEO_EFFECTS,
     failure:
       clip.failureCode || clip.failureMessage
-        ? { code: clip.failureCode ?? "RENDER_FAILED", message: clip.failureMessage }
+        ? {
+            code: clip.failureCode ?? "RENDER_FAILED",
+            message: clip.failureMessage,
+          }
         : null,
     createdAt: clip.createdAt,
     updatedAt: clip.updatedAt,

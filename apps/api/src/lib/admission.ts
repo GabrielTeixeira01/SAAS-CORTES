@@ -2,6 +2,8 @@ import {
   Prisma,
   ProcessingJobStatus,
   ProcessingJobType,
+  SubscriptionPlan,
+  SubscriptionStatus,
   VideoStatus,
   ensureCreditAccountCurrent,
   prisma,
@@ -10,6 +12,28 @@ import { AppError } from "@clipforge/shared";
 import { getEnv } from "../config/env.js";
 
 type AdmissionClient = Prisma.TransactionClient | typeof prisma;
+
+const queuePriorityByPlan: Record<SubscriptionPlan, number> = {
+  [SubscriptionPlan.PRO]: 1,
+  [SubscriptionPlan.STARTER]: 5,
+  [SubscriptionPlan.FREE]: 10,
+};
+
+export async function getUserQueuePriority(
+  userId: string,
+  client: AdmissionClient = prisma,
+): Promise<number> {
+  const subscription = await client.subscription.findUnique({
+    where: { userId },
+    select: { status: true, plan: { select: { slug: true } } },
+  });
+  const entitled =
+    subscription?.status === SubscriptionStatus.ACTIVE ||
+    subscription?.status === SubscriptionStatus.TRIALING;
+  return entitled
+    ? queuePriorityByPlan[subscription.plan.slug]
+    : queuePriorityByPlan[SubscriptionPlan.FREE];
+}
 
 export async function lockUserAdmission(
   transaction: Prisma.TransactionClient,
@@ -40,20 +64,22 @@ export async function assertJobCapacity(
   client: AdmissionClient = prisma,
 ): Promise<void> {
   const env = getEnv();
-  const recent = new Date(Date.now() - env.ACTIVE_JOB_TTL_HOURS * 60 * 60 * 1_000);
+  const recent = new Date(
+    Date.now() - env.ACTIVE_JOB_TTL_HOURS * 60 * 60 * 1_000,
+  );
   const [activeJobs, recentVideoJobs] = await Promise.all([
     client.processingJob.count({
-    where: {
-      project: { userId },
-      status: {
-        in: [
-          ProcessingJobStatus.QUEUED,
-          ProcessingJobStatus.ACTIVE,
-          ProcessingJobStatus.RETRYING,
-        ],
+      where: {
+        project: { userId },
+        status: {
+          in: [
+            ProcessingJobStatus.QUEUED,
+            ProcessingJobStatus.ACTIVE,
+            ProcessingJobStatus.RETRYING,
+          ],
+        },
+        updatedAt: { gte: recent },
       },
-      updatedAt: { gte: recent },
-    },
     }),
     client.processingJob.count({
       where: {
@@ -70,7 +96,10 @@ export async function assertJobCapacity(
       429,
     );
   }
-  if (env.MAX_VIDEO_JOBS_PER_DAY > 0 && recentVideoJobs >= env.MAX_VIDEO_JOBS_PER_DAY) {
+  if (
+    env.MAX_VIDEO_JOBS_PER_DAY > 0 &&
+    recentVideoJobs >= env.MAX_VIDEO_JOBS_PER_DAY
+  ) {
     throw new AppError(
       "RATE_LIMITED",
       `At most ${env.MAX_VIDEO_JOBS_PER_DAY} new video jobs are allowed per 24 hours`,
@@ -84,7 +113,9 @@ export async function assertUploadCapacity(
   client: AdmissionClient = prisma,
 ): Promise<void> {
   const env = getEnv();
-  const recent = new Date(Date.now() - env.PENDING_UPLOAD_TTL_HOURS * 60 * 60 * 1_000);
+  const recent = new Date(
+    Date.now() - env.PENDING_UPLOAD_TTL_HOURS * 60 * 60 * 1_000,
+  );
   const [pendingVideos, pendingMusic] = await Promise.all([
     client.video.count({
       where: {
@@ -146,7 +177,10 @@ export async function assertStorageCapacity(
     (videos._sum.sourceSizeBytes ?? 0n) +
     (clips._sum.outputSizeBytes ?? 0n) +
     (musicUploads._sum.sizeBytes ?? 0n);
-  if (usedBytes + BigInt(additionalBytes) > BigInt(env.MAX_STORED_BYTES_PER_USER)) {
+  if (
+    usedBytes + BigInt(additionalBytes) >
+    BigInt(env.MAX_STORED_BYTES_PER_USER)
+  ) {
     throw new AppError(
       "USAGE_LIMIT_EXCEEDED",
       "This upload would exceed the account storage allowance",

@@ -1,6 +1,16 @@
 "use client";
 
-import { Check, FileVideo2, Lightbulb, LoaderCircle, Scissors, Sparkles, Subtitles, WandSparkles, Zap } from "lucide-react";
+import {
+  Check,
+  FileVideo2,
+  Lightbulb,
+  LoaderCircle,
+  Scissors,
+  Sparkles,
+  Subtitles,
+  WandSparkles,
+  Zap,
+} from "lucide-react";
 
 import type { ProcessingJob } from "@/lib/types";
 
@@ -32,10 +42,28 @@ const stageMessages: Record<string, string> = {
 
 function currentMessage(job: ProcessingJob) {
   if (job.status === "RETRYING") return "Tentando conectar novamente";
-  if (job.status === "QUEUED" && job.progress === 0) return "Aguardando processador disponível";
+  if (job.status === "QUEUED" && job.progress === 0) {
+    return job.queuePosition
+      ? `Na fila · posição ${job.queuePosition}`
+      : "Aguardando processador disponível";
+  }
   if (job.stage) return stageMessages[job.stage] ?? job.stage;
-  const current = [...stages].reverse().find((item) => job.progress >= item.threshold);
+  const current = [...stages]
+    .reverse()
+    .find((item) => job.progress >= item.threshold);
   return current?.label ?? "Aguardando um worker disponível";
+}
+
+function formatEstimatedWait(seconds?: number | null) {
+  if (seconds === null || seconds === undefined) return null;
+  if (seconds < 60) return "menos de 1 minuto";
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return `cerca de ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes
+    ? `cerca de ${hours}h ${remainingMinutes}min`
+    : `cerca de ${hours}h`;
 }
 
 export function ProcessingStatus({
@@ -49,25 +77,38 @@ export function ProcessingStatus({
 }) {
   const progress = job?.progress ?? uploadProgress ?? 0;
   const displayProgress = Math.max(0, Math.min(100, progress));
-  const elapsedLabel = job?.status === "QUEUED"
-    ? "Seu vídeo está na fila"
-    : job?.status === "RETRYING"
-      ? "A origem do vídeo não respondeu; nova tentativa em andamento"
-      : job
-        ? "Em processamento"
-        : "Enviando arquivo";
-  const activeStageIndex = displayProgress >= 100
-    ? stages.length
-    : Math.max(0, stages.reduce((found, stage, index) => displayProgress >= stage.threshold ? index : found, -1));
-  const isLoadingVideo = !job || job.status === "QUEUED" || [
-    "DOWNLOADING",
-    "DOWNLOADING_SOURCE",
-    "PROBING_VIDEO",
-  ].includes(job.stage ?? "");
+  const estimatedWait = formatEstimatedWait(job?.estimatedWaitSeconds);
+  const elapsedLabel =
+    job?.status === "QUEUED"
+      ? `Seu vídeo está na fila${estimatedWait ? ` · espera estimada: ${estimatedWait}` : ""}`
+      : job?.status === "RETRYING"
+        ? "A origem do vídeo não respondeu; nova tentativa em andamento"
+        : job
+          ? "Em processamento"
+          : "Enviando arquivo";
+  const activeStageIndex =
+    displayProgress >= 100
+      ? stages.length
+      : Math.max(
+          0,
+          stages.reduce(
+            (found, stage, index) =>
+              displayProgress >= stage.threshold ? index : found,
+            -1,
+          ),
+        );
+  const isLoadingVideo =
+    !job ||
+    job.status === "QUEUED" ||
+    ["DOWNLOADING", "DOWNLOADING_SOURCE", "PROBING_VIDEO"].includes(
+      job.stage ?? "",
+    );
 
   return (
     <section className="processing-card" aria-live="polite">
-      <div className={`processing-preview ${isLoadingVideo ? "is-loading-video" : ""}`}>
+      <div
+        className={`processing-preview ${isLoadingVideo ? "is-loading-video" : ""}`}
+      >
         {preview?.kind === "image" ? (
           <div
             className="processing-preview-image"
@@ -84,18 +125,31 @@ export function ProcessingStatus({
             preload="metadata"
             aria-label="Miniatura do vídeo em processamento"
             onLoadedMetadata={(event) => {
-              if (event.currentTarget.duration > 0.2) event.currentTarget.currentTime = 0.1;
+              if (event.currentTarget.duration > 0.2)
+                event.currentTarget.currentTime = 0.1;
             }}
           />
         ) : null}
-        {!preview ? <span className="processing-preview-placeholder"><FileVideo2 size={38} /></span> : null}
+        {!preview ? (
+          <span className="processing-preview-placeholder">
+            <FileVideo2 size={38} />
+          </span>
+        ) : null}
         <div className="processing-preview-overlay" />
         {isLoadingVideo ? (
-          <div className="processing-video-loader" role="status" aria-label="Carregando vídeo">
-            <span className="processing-video-loader-icon"><LoaderCircle size={17} /></span>
+          <div
+            className="processing-video-loader"
+            role="status"
+            aria-label="Carregando vídeo"
+          >
+            <span className="processing-video-loader-icon">
+              <LoaderCircle size={17} />
+            </span>
             <span>Carregando vídeo</span>
             <span className="processing-video-loader-dots" aria-hidden="true">
-              <i /><i /><i />
+              <i />
+              <i />
+              <i />
             </span>
           </div>
         ) : null}
@@ -108,11 +162,16 @@ export function ProcessingStatus({
       <div className="processing-content">
         <header className="processing-heading">
           <div>
-            <span className="processing-kicker"><Zap size={11} /> Pipeline em andamento</span>
+            <span className="processing-kicker">
+              <Zap size={11} /> Pipeline em andamento
+            </span>
             <h2>{job ? currentMessage(job) : "Enviando seu vídeo"}</h2>
             <p>{elapsedLabel}. Você pode continuar navegando.</p>
           </div>
-          <strong className="processing-percentage">{displayProgress}<span>%</span></strong>
+          <strong className="processing-percentage">
+            {displayProgress}
+            <span>%</span>
+          </strong>
         </header>
 
         <div
@@ -131,9 +190,19 @@ export function ProcessingStatus({
             const complete = index < activeStageIndex || displayProgress >= 100;
             const active = index === activeStageIndex && displayProgress < 100;
             return (
-              <div className={`stage ${complete ? "stage-complete" : ""} ${active ? "stage-active" : ""}`} key={label} aria-current={active ? "step" : undefined}>
+              <div
+                className={`stage ${complete ? "stage-complete" : ""} ${active ? "stage-active" : ""}`}
+                key={label}
+                aria-current={active ? "step" : undefined}
+              >
                 <span className="stage-icon">
-                  {complete ? <Check size={14} strokeWidth={2.5} /> : active ? <LoaderCircle className="spin stage-spinner" size={14} /> : <Icon size={14} />}
+                  {complete ? (
+                    <Check size={14} strokeWidth={2.5} />
+                  ) : active ? (
+                    <LoaderCircle className="spin stage-spinner" size={14} />
+                  ) : (
+                    <Icon size={14} />
+                  )}
                 </span>
                 <span>{label}</span>
               </div>
@@ -144,7 +213,10 @@ export function ProcessingStatus({
 
       <div className="processing-note">
         <Lightbulb size={16} />
-        <span>Você pode fechar esta aba. O processamento continua e fica salvo em Projetos.</span>
+        <span>
+          Você pode fechar esta aba. O processamento continua e fica salvo em
+          Projetos.
+        </span>
       </div>
     </section>
   );

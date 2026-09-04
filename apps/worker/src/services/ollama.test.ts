@@ -27,6 +27,7 @@ describe("AI provider fallback", () => {
     const env = loadWorkerEnv({
       NODE_ENV: "test",
       AI_PROVIDER: "ollama",
+      AI_FALLBACK_ENABLED: "true",
       OLLAMA_API_URL: "https://ollama.example/api",
       OLLAMA_MODEL: "local-model",
       OLLAMA_API_KEY: "ollama-key",

@@ -24,11 +24,14 @@ export type ProcessingJob = {
   projectId?: string | null;
   videoId?: string | null;
   clipId?: string | null;
-  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELED" | string;
+  status:
+    "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELED" | string;
   progress: number;
   stage?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
+  queuePosition?: number | null;
+  estimatedWaitSeconds?: number | null;
 };
 
 export type SubtitleStyle = {
@@ -67,12 +70,7 @@ export type CaptionWord = {
 };
 
 export type VideoEffectPreset =
-  | "NATURAL"
-  | "VIBRANT"
-  | "CINEMA"
-  | "MONO"
-  | "DRAMATIC"
-  | "BRIGHT";
+  "NATURAL" | "VIBRANT" | "CINEMA" | "MONO" | "DRAMATIC" | "BRIGHT";
 
 export type VideoEffects = {
   preset: VideoEffectPreset;
@@ -109,8 +107,7 @@ export type BackgroundMusic = MusicMix & {
 };
 
 export type BackgroundMusicDraft =
-  | BackgroundMusic
-  | (MusicMix & { source: "DEVICE"; file: File });
+  BackgroundMusic | (MusicMix & { source: "DEVICE"; file: File });
 
 export type Clip = {
   id: string;

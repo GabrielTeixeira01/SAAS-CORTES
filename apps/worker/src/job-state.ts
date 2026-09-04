@@ -21,10 +21,20 @@ export function toJsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
 
-const activeProcessingStatuses = ["QUEUED", "ACTIVE", "RETRYING"] as const satisfies readonly ProcessingJobStatus[];
+const activeProcessingStatuses = [
+  "QUEUED",
+  "ACTIVE",
+  "RETRYING",
+] as const satisfies readonly ProcessingJobStatus[];
 
 export function queueStateHasExecutionPath(state: string): boolean {
-  return new Set(["active", "delayed", "prioritized", "waiting", "waiting-children"]).has(state);
+  return new Set([
+    "active",
+    "delayed",
+    "prioritized",
+    "waiting",
+    "waiting-children",
+  ]).has(state);
 }
 
 export function bullFailureIsFinal(input: {
@@ -35,9 +45,11 @@ export function bullFailureIsFinal(input: {
   message?: string;
 }): boolean {
   if (!input.retryable) return true;
-  if (/stalled more than allowable limit/i.test(input.message ?? "")) return true;
+  if (/stalled more than allowable limit/i.test(input.message ?? ""))
+    return true;
   const attempts = Math.max(1, input.attempts ?? 1);
-  const completedAttempts = input.attemptsMade + (input.attemptAlreadyCounted ? 0 : 1);
+  const completedAttempts =
+    input.attemptsMade + (input.attemptAlreadyCounted ? 0 : 1);
   return completedAttempts >= attempts;
 }
 
@@ -58,7 +70,9 @@ export async function completeProcessingJobConditionally(input: {
           ? { in: [...activeProcessingStatuses] }
           : "ACTIVE",
         canceledAt: null,
-        ...(input.expectedAttempt === undefined ? {} : { attempt: input.expectedAttempt }),
+        ...(input.expectedAttempt === undefined
+          ? {}
+          : { attempt: input.expectedAttempt }),
       },
       data: {
         status: "COMPLETED",
@@ -159,8 +173,10 @@ export class JobExecutionGuard {
       where: { id: this.processingJobId },
       select: { status: true, canceledAt: true, attempt: true },
     });
-    if (!record) throw new Error(`Processing job ${this.processingJobId} was not found`);
-    if (record.status === "CANCELED" || record.canceledAt) throw new ProcessingCanceledError();
+    if (!record)
+      throw new Error(`Processing job ${this.processingJobId} was not found`);
+    if (record.status === "CANCELED" || record.canceledAt)
+      throw new ProcessingCanceledError();
     throw new PipelineError(
       "JOB_EXECUTION_LOST",
       `Processing job ${this.processingJobId} is no longer owned by attempt ${this.expectedAttempt} (status ${record.status}, attempt ${record.attempt})`,
@@ -181,7 +197,11 @@ export class JobProgressReporter {
   ) {}
 
   async report(update: ProgressUpdate, force = false): Promise<void> {
-    const percent = Math.min(100, Math.max(0, Math.round(update.percent)));
+    // Parallel renders may report out of order; progress must never regress.
+    const percent = Math.max(
+      this.lastPercent,
+      Math.min(100, Math.max(0, Math.round(update.percent))),
+    );
     const now = Date.now();
     if (
       !force &&
@@ -204,12 +224,16 @@ export class JobProgressReporter {
         id: this.processingJobId,
         status: "ACTIVE",
         canceledAt: null,
-        ...(this.expectedAttempt === undefined ? {} : { attempt: this.expectedAttempt }),
+        ...(this.expectedAttempt === undefined
+          ? {}
+          : { attempt: this.expectedAttempt }),
       },
       data: {
         stage: update.databaseStage,
         progress: percent,
-        ...(update.message ? { progressDetail: update.message.slice(0, 255) } : {}),
+        ...(update.message
+          ? { progressDetail: update.message.slice(0, 255) }
+          : {}),
         heartbeatAt: new Date(),
       },
     });
@@ -228,11 +252,15 @@ export class JobProgressReporter {
   }
 }
 
-export async function assertNotCanceled(processingJobId: string): Promise<void> {
+export async function assertNotCanceled(
+  processingJobId: string,
+): Promise<void> {
   const record = await prisma.processingJob.findUnique({
     where: { id: processingJobId },
     select: { status: true, canceledAt: true },
   });
-  if (!record) throw new Error(`Processing job ${processingJobId} was not found`);
-  if (record.status === "CANCELED" || record.canceledAt) throw new ProcessingCanceledError();
+  if (!record)
+    throw new Error(`Processing job ${processingJobId} was not found`);
+  if (record.status === "CANCELED" || record.canceledAt)
+    throw new ProcessingCanceledError();
 }

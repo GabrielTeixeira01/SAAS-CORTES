@@ -7,10 +7,15 @@ import {
   prisma,
   refundProcessingCredits,
 } from "@clipforge/database";
-import { jobParamsSchema, paginationQuerySchema, projectParamsSchema } from "@clipforge/shared";
+import {
+  jobParamsSchema,
+  paginationQuerySchema,
+  projectParamsSchema,
+} from "@clipforge/shared";
 import { parseWith, requireCurrentUser } from "../lib/http.js";
 import { findOwnedJob, findOwnedProject } from "../lib/ownership.js";
 import { presentJob } from "../lib/presenters.js";
+import { queueStatusByJobId } from "../lib/queue-status.js";
 
 const terminalStatuses = new Set<ProcessingJobStatus>([
   ProcessingJobStatus.COMPLETED,
@@ -36,7 +41,10 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
       take: 20,
     });
     reply.header("cache-control", "no-store");
-    return { jobs: jobs.map(presentJob) };
+    const queueStatuses = await queueStatusByJobId(jobs);
+    return {
+      jobs: jobs.map((job) => presentJob(job, queueStatuses.get(job.id))),
+    };
   });
 
   fastify.get("/jobs/:jobId", async (request, reply) => {
@@ -45,7 +53,8 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
     const job = await findOwnedJob(user.id, jobId);
     reply.header("cache-control", "no-store");
     if (!terminalStatuses.has(job.status)) reply.header("retry-after", "2");
-    return { job: presentJob(job) };
+    const queueStatuses = await queueStatusByJobId([job]);
+    return { job: presentJob(job, queueStatuses.get(job.id)) };
   });
 
   fastify.post("/jobs/:jobId/cancel", async (request) => {
@@ -74,7 +83,10 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
         },
       });
 
-      if (canceled.count === 1 && job.type === ProcessingJobType.FULL_PIPELINE) {
+      if (
+        canceled.count === 1 &&
+        job.type === ProcessingJobType.FULL_PIPELINE
+      ) {
         await transaction.video.updateMany({
           where: {
             id: job.videoId,
@@ -85,7 +97,13 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
         await transaction.clip.updateMany({
           where: {
             processingJobId: job.id,
-            status: { in: [ClipStatus.SUGGESTED, ClipStatus.QUEUED, ClipStatus.RENDERING] },
+            status: {
+              in: [
+                ClipStatus.SUGGESTED,
+                ClipStatus.QUEUED,
+                ClipStatus.RENDERING,
+              ],
+            },
           },
           data: { status: ClipStatus.CANCELED },
         });
@@ -113,7 +131,11 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
     ) {
       await refundProcessingCredits(outcome.job.id).catch((error) => {
         request.log.error(
-          { err: error, jobId: outcome.job.id, transitioned: outcome.transitioned },
+          {
+            err: error,
+            jobId: outcome.job.id,
+            transitioned: outcome.transitioned,
+          },
           "Credit refund is pending worker reconciliation",
         );
       });
@@ -134,9 +156,10 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
     });
     const hasMore = jobs.length > query.limit;
     const page = hasMore ? jobs.slice(0, query.limit) : jobs;
+    const queueStatuses = await queueStatusByJobId(page);
     return {
-      jobs: page.map(presentJob),
-      nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
+      jobs: page.map((job) => presentJob(job, queueStatuses.get(job.id))),
+      nextCursor: hasMore ? (page.at(-1)?.id ?? null) : null,
     };
   });
 };

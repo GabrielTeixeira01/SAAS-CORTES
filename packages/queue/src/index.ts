@@ -40,7 +40,8 @@ let videoQueue: Queue<VideoQueueJobData, unknown, VideoJobNameType> | undefined;
 
 function redisUrl(): string {
   const value = process.env.REDIS_URL;
-  if (!value) throw new Error("REDIS_URL is required to use the processing queue");
+  if (!value)
+    throw new Error("REDIS_URL is required to use the processing queue");
   return value;
 }
 
@@ -62,7 +63,11 @@ function getProducerConnection(): Redis {
   return producerConnection;
 }
 
-export function getVideoQueue(): Queue<VideoQueueJobData, unknown, VideoJobNameType> {
+export function getVideoQueue(): Queue<
+  VideoQueueJobData,
+  unknown,
+  VideoJobNameType
+> {
   videoQueue ??= new Queue<VideoQueueJobData, unknown, VideoJobNameType>(
     VIDEO_PROCESSING_QUEUE,
     {
@@ -82,26 +87,33 @@ export async function checkQueueConnection(): Promise<void> {
   const connection = getProducerConnection();
   if (connection.status === "wait") await connection.connect();
   const response = await connection.ping();
-  if (response !== "PONG") throw new Error("Redis readiness check returned an unexpected response");
+  if (response !== "PONG")
+    throw new Error("Redis readiness check returned an unexpected response");
 }
 
-const durableJobOptions = (jobId: string): JobsOptions => ({
+const durableJobOptions = (jobId: string, priority?: number): JobsOptions => ({
   jobId,
+  ...(priority === undefined ? {} : { priority }),
   attempts: 3,
   backoff: { type: "exponential", delay: 5_000 },
   removeOnComplete: { age: 86_400, count: 5_000 },
   removeOnFail: { age: 604_800, count: 10_000 },
 });
 
-export async function enqueueProcessVideo(data: ProcessVideoJobData): Promise<void> {
+export async function enqueueProcessVideo(
+  data: ProcessVideoJobData,
+  options: { priority?: number } = {},
+): Promise<void> {
   await getVideoQueue().add(
     VideoJobNames.PROCESS_VIDEO,
     data,
-    durableJobOptions(data.jobId),
+    durableJobOptions(data.jobId, options.priority),
   );
 }
 
-export async function enqueueExportClip(data: ExportClipJobData): Promise<void> {
+export async function enqueueExportClip(
+  data: ExportClipJobData,
+): Promise<void> {
   await getVideoQueue().add(
     VideoJobNames.EXPORT_CLIP,
     data,

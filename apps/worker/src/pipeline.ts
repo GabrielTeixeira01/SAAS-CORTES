@@ -1,11 +1,5 @@
 import { createReadStream } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Job } from "bullmq";
 import {
@@ -92,16 +86,22 @@ function milliseconds(seconds: number): number {
 }
 
 function subtitleKeyFor(clipKey: string): string {
-  return /\.mp4$/i.test(clipKey) ? clipKey.replace(/\.mp4$/i, ".ass") : `${clipKey}.ass`;
+  return /\.mp4$/i.test(clipKey)
+    ? clipKey.replace(/\.mp4$/i, ".ass")
+    : `${clipKey}.ass`;
 }
 
-function renderSettingsObject(value: Prisma.JsonValue): Record<string, unknown> {
+function renderSettingsObject(
+  value: Prisma.JsonValue,
+): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? { ...value }
     : {};
 }
 
-function backgroundMusicFromSettings(settings: Record<string, unknown>): BackgroundMusic | null {
+function backgroundMusicFromSettings(
+  settings: Record<string, unknown>,
+): BackgroundMusic | null {
   const parsed = backgroundMusicSchema.safeParse(settings.backgroundMusic);
   return parsed.success ? parsed.data : null;
 }
@@ -116,26 +116,45 @@ async function resolveBackgroundMusicPath(input: {
   workingDirectory: string;
   videoTools: VideoTools;
 }): Promise<string> {
-  const extension = /\.(mp3|m4a|aac|wav|ogg)$/i.exec(input.music.filename)?.[0] ?? ".audio";
-  const destination = path.join(input.workingDirectory, `uploaded-music${extension.toLowerCase()}`);
+  const extension =
+    /\.(mp3|m4a|aac|wav|ogg)$/i.exec(input.music.filename)?.[0] ?? ".audio";
+  const destination = path.join(
+    input.workingDirectory,
+    `uploaded-music${extension.toLowerCase()}`,
+  );
   try {
     await stat(destination);
   } catch {
     const object = await storage.headObject(input.music.storageKey);
     if (!object.exists) {
-      throw new PipelineError("MUSIC_UPLOAD_NOT_FOUND", "The uploaded music file is missing");
+      throw new PipelineError(
+        "MUSIC_UPLOAD_NOT_FOUND",
+        "The uploaded music file is missing",
+      );
     }
-    if (object.contentLength !== undefined && object.contentLength > 25 * 1024 * 1024) {
-      throw new PipelineError("MUSIC_UPLOAD_TOO_LARGE", "Music files are limited to 25 MB");
+    if (
+      object.contentLength !== undefined &&
+      object.contentLength > 25 * 1024 * 1024
+    ) {
+      throw new PipelineError(
+        "MUSIC_UPLOAD_TOO_LARGE",
+        "Music files are limited to 25 MB",
+      );
     }
     const bytes = await storage.downloadObject(input.music.storageKey);
     if (bytes.byteLength > 25 * 1024 * 1024) {
-      throw new PipelineError("MUSIC_UPLOAD_TOO_LARGE", "Music files are limited to 25 MB");
+      throw new PipelineError(
+        "MUSIC_UPLOAD_TOO_LARGE",
+        "Music files are limited to 25 MB",
+      );
     }
     await writeFile(destination, bytes);
     const probe = await input.videoTools.probe(destination);
     if (!probe.hasAudio) {
-      throw new PipelineError("MUSIC_WITHOUT_AUDIO", "The selected music has no audio stream");
+      throw new PipelineError(
+        "MUSIC_WITHOUT_AUDIO",
+        "The selected music has no audio stream",
+      );
     }
   }
   return destination;
@@ -146,7 +165,10 @@ async function createWorkingDirectory(env: WorkerEnv): Promise<string> {
   return await mkdtemp(path.join(env.tempDirectory, "clipforge-"));
 }
 
-async function removeWorkingDirectory(directory: string, env: WorkerEnv): Promise<void> {
+async function removeWorkingDirectory(
+  directory: string,
+  env: WorkerEnv,
+): Promise<void> {
   const relative = path.relative(env.tempDirectory, directory);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new Error(`Refusing to clean an unsafe worker path: ${directory}`);
@@ -162,7 +184,11 @@ async function findEntities(data: {
 }): Promise<JobEntities> {
   const [processingJob, video] = await Promise.all([
     prisma.processingJob.findFirst({
-      where: { id: data.jobId, videoId: data.videoId, projectId: data.projectId },
+      where: {
+        id: data.jobId,
+        videoId: data.videoId,
+        projectId: data.projectId,
+      },
     }),
     prisma.video.findFirst({
       where: {
@@ -173,9 +199,16 @@ async function findEntities(data: {
     }),
   ]);
   if (!processingJob) {
-    throw new PipelineError("JOB_NOT_FOUND", `Processing job ${data.jobId} was not found`);
+    throw new PipelineError(
+      "JOB_NOT_FOUND",
+      `Processing job ${data.jobId} was not found`,
+    );
   }
-  if (!video) throw new PipelineError("VIDEO_NOT_FOUND", `Video ${data.videoId} was not found`);
+  if (!video)
+    throw new PipelineError(
+      "VIDEO_NOT_FOUND",
+      `Video ${data.videoId} was not found`,
+    );
   return { processingJob, video };
 }
 
@@ -187,7 +220,10 @@ async function assertWorkerStorageCapacity(input: {
 }): Promise<void> {
   const [videos, clips] = await Promise.all([
     prisma.video.aggregate({
-      where: { project: { userId: input.userId }, status: { not: "UPLOADING" } },
+      where: {
+        project: { userId: input.userId },
+        status: { not: "UPLOADING" },
+      },
       _sum: { sourceSizeBytes: true },
     }),
     prisma.clip.aggregate({
@@ -198,7 +234,10 @@ async function assertWorkerStorageCapacity(input: {
   const recordedBytes =
     (videos._sum.sourceSizeBytes ?? 0n) + (clips._sum.outputSizeBytes ?? 0n);
   const effectiveBytes = recordedBytes - (input.replacingBytes ?? 0n);
-  if (effectiveBytes + BigInt(input.additionalBytes) > BigInt(input.maximumBytes)) {
+  if (
+    effectiveBytes + BigInt(input.additionalBytes) >
+    BigInt(input.maximumBytes)
+  ) {
     throw new PipelineError(
       "STORAGE_LIMIT_EXCEEDED",
       "This output would exceed the account storage allowance",
@@ -206,14 +245,23 @@ async function assertWorkerStorageCapacity(input: {
   }
 }
 
-async function activateJob(queueJob: VideoQueueJob, data: VideoQueueJobData): Promise<JobEntities> {
+async function activateJob(
+  queueJob: VideoQueueJob,
+  data: VideoQueueJobData,
+): Promise<JobEntities> {
   const entities = await findEntities(data);
-  if (entities.processingJob.status === "CANCELED" || entities.processingJob.canceledAt) {
+  if (
+    entities.processingJob.status === "CANCELED" ||
+    entities.processingJob.canceledAt
+  ) {
     throw new PipelineError("PROCESSING_CANCELED", "Processing was canceled");
   }
   if (entities.processingJob.status === "COMPLETED") return entities;
   if (entities.processingJob.status === "FAILED") {
-    throw new PipelineError("JOB_ALREADY_FAILED", "Processing job is already in a terminal state");
+    throw new PipelineError(
+      "JOB_ALREADY_FAILED",
+      "Processing job is already in a terminal state",
+    );
   }
   const activated = await prisma.processingJob.updateMany({
     where: {
@@ -234,18 +282,31 @@ async function activateJob(queueJob: VideoQueueJob, data: VideoQueueJobData): Pr
       errorStack: null,
     },
   });
-  if (activated.count !== 1) throw new PipelineError("JOB_CLAIM_FAILED", "Processing job could not be claimed", true);
+  if (activated.count !== 1)
+    throw new PipelineError(
+      "JOB_CLAIM_FAILED",
+      "Processing job could not be claimed",
+      true,
+    );
   return entities;
 }
 
-function storedTranscript(video: Video, window?: ProcessingWindow): TimedTranscript | null {
+function storedTranscript(
+  video: Video,
+  window?: ProcessingWindow,
+): TimedTranscript | null {
   if (!video.transcriptJson) return null;
   try {
     if (window) {
       const raw = video.transcriptJson;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
       const savedWindow = (raw as Record<string, unknown>).processingWindow;
-      if (!savedWindow || typeof savedWindow !== "object" || Array.isArray(savedWindow)) return null;
+      if (
+        !savedWindow ||
+        typeof savedWindow !== "object" ||
+        Array.isArray(savedWindow)
+      )
+        return null;
       const savedStart = (savedWindow as Record<string, unknown>).startSeconds;
       const savedEnd = (savedWindow as Record<string, unknown>).endSeconds;
       if (
@@ -253,7 +314,8 @@ function storedTranscript(video: Video, window?: ProcessingWindow): TimedTranscr
         typeof savedEnd !== "number" ||
         Math.abs(savedStart - window.startSeconds) > 0.01 ||
         Math.abs(savedEnd - window.endSeconds) > 0.01
-      ) return null;
+      )
+        return null;
     }
     const transcript = normalizeWhisperResponse(video.transcriptJson);
     return transcript.words.length > 0 ? transcript : null;
@@ -285,13 +347,17 @@ async function persistDownloadedUrlSource(input: {
   await storage.putObject({
     key,
     body: createReadStream(input.localPath),
-    contentType: input.contentType.startsWith("video/") ? input.contentType : "video/mp4",
+    contentType: input.contentType.startsWith("video/")
+      ? input.contentType
+      : "video/mp4",
   });
   await prisma.video.update({
     where: { id: input.video.id },
     data: {
       sourceStorageKey: key,
-      sourceMimeType: input.contentType.startsWith("video/") ? input.contentType : "video/mp4",
+      sourceMimeType: input.contentType.startsWith("video/")
+        ? input.contentType
+        : "video/mp4",
       sourceSizeBytes: BigInt(file.size),
       uploadedAt: input.video.uploadedAt ?? new Date(),
     },
@@ -310,7 +376,10 @@ async function getOrCreateTranscript(input: {
   execution: JobExecutionGuard;
 }): Promise<TimedTranscript> {
   const existing = storedTranscript(input.video, input.processingWindow);
-  const existingLanguage = existing?.language?.trim().toLowerCase().replace("_", "-");
+  const existingLanguage = existing?.language
+    ?.trim()
+    .toLowerCase()
+    .replace("_", "-");
   if (existing && existingLanguage?.startsWith(input.captionLanguage)) {
     await input.reporter.report(
       {
@@ -346,7 +415,8 @@ async function getOrCreateTranscript(input: {
     input.captionLanguage,
     async (completed, total) => {
       await input.reporter.report({
-        percent: 20 + (completed / total) * (input.captionLanguage === "pt" ? 25 : 29),
+        percent:
+          20 + (completed / total) * (input.captionLanguage === "pt" ? 25 : 29),
         databaseStage: "TRANSCRIBING",
         queueStage: "TRANSCRIBING",
         message: `Transcrevendo áudio (${completed}/${total})`,
@@ -359,14 +429,15 @@ async function getOrCreateTranscript(input: {
         percent: translating
           ? 45 + (ratio ?? 0) * 4
           : ratio === undefined
-            ? (progress.phase === "loading-model" ? 18 : 20)
+            ? progress.phase === "loading-model"
+              ? 18
+              : 20
             : 20 + ratio * (input.captionLanguage === "pt" ? 25 : 29),
         databaseStage: "TRANSCRIBING",
         queueStage: "TRANSCRIBING",
-        message:
-          translating
-            ? `Traduzindo legendas para ${input.captionLanguage === "pt" ? "português" : "inglês"} (${Math.round((ratio ?? 0) * 100)}%)`
-            : progress.phase === "loading-model"
+        message: translating
+          ? `Traduzindo legendas para ${input.captionLanguage === "pt" ? "português" : "inglês"} (${Math.round((ratio ?? 0) * 100)}%)`
+          : progress.phase === "loading-model"
             ? "Carregando modelo de transcrição local"
             : ratio === undefined
               ? "Transcrevendo áudio localmente"
@@ -387,7 +458,9 @@ async function getOrCreateTranscript(input: {
           endSeconds: input.processingWindow.endSeconds,
         },
       }),
-      ...(transcript.language ? { audioLanguage: transcript.language.slice(0, 16) } : {}),
+      ...(transcript.language
+        ? { audioLanguage: transcript.language.slice(0, 16) }
+        : {}),
       wordCount: transcript.words.length,
     },
   });
@@ -456,86 +529,105 @@ async function prepareClips(input: {
     });
     if (owned.count !== 1) return null;
 
-    return await Promise.all(moments.map((moment, index) => {
-      const trimStart = input.data.trimStartSeconds ?? 0;
-      const trimEnd = Math.min(input.data.trimEndSeconds ?? input.durationSeconds, input.durationSeconds);
-      const startSeconds = Math.min(Math.max(trimStart, moment.startTimestamp), trimEnd - 10);
-      const endSeconds = Math.max(startSeconds + 10, Math.min(trimEnd, moment.endTimestamp));
-      const startMs = milliseconds(startSeconds);
-      const endMs = milliseconds(endSeconds);
-      const outputWidth = input.data.outputWidth ?? input.dependencies.env.OUTPUT_WIDTH;
-      const outputHeight = input.data.outputHeight ?? input.dependencies.env.OUTPUT_HEIGHT;
-      const captionSelection = input.data.captions ?? { enabled: true, presetId: "KARAOKE" as const };
-      const presetCaptionStyle = CAPTION_PRESET_STYLES[captionSelection.presetId];
-      const captionStyle = {
-        ...presetCaptionStyle,
-        fontSize: input.data.captionFontSize ?? presetCaptionStyle.fontSize,
-        position: input.data.captionPosition ?? presetCaptionStyle.position,
-      };
-      const initialRenderSettings = toJsonValue({
-        ...(input.data.backgroundMusic ? { backgroundMusic: input.data.backgroundMusic } : {}),
-        captionsEnabled: captionSelection.enabled,
-        captionPresetId: captionSelection.presetId,
-        outlineWidth: captionStyle.outlineWidth,
-      });
-      return transaction.clip.upsert({
-        where: {
-          processingJobId_ordinal: {
+    return await Promise.all(
+      moments.map((moment, index) => {
+        const trimStart = input.data.trimStartSeconds ?? 0;
+        const trimEnd = Math.min(
+          input.data.trimEndSeconds ?? input.durationSeconds,
+          input.durationSeconds,
+        );
+        const startSeconds = Math.min(
+          Math.max(trimStart, moment.startTimestamp),
+          trimEnd - 10,
+        );
+        const endSeconds = Math.max(
+          startSeconds + 10,
+          Math.min(trimEnd, moment.endTimestamp),
+        );
+        const startMs = milliseconds(startSeconds);
+        const endMs = milliseconds(endSeconds);
+        const outputWidth =
+          input.data.outputWidth ?? input.dependencies.env.OUTPUT_WIDTH;
+        const outputHeight =
+          input.data.outputHeight ?? input.dependencies.env.OUTPUT_HEIGHT;
+        const captionSelection = input.data.captions ?? {
+          enabled: true,
+          presetId: "KARAOKE" as const,
+        };
+        const presetCaptionStyle =
+          CAPTION_PRESET_STYLES[captionSelection.presetId];
+        const captionStyle = {
+          ...presetCaptionStyle,
+          fontSize: input.data.captionFontSize ?? presetCaptionStyle.fontSize,
+          position: input.data.captionPosition ?? presetCaptionStyle.position,
+        };
+        const initialRenderSettings = toJsonValue({
+          ...(input.data.backgroundMusic
+            ? { backgroundMusic: input.data.backgroundMusic }
+            : {}),
+          captionsEnabled: captionSelection.enabled,
+          captionPresetId: captionSelection.presetId,
+          outlineWidth: captionStyle.outlineWidth,
+        });
+        return transaction.clip.upsert({
+          where: {
+            processingJobId_ordinal: {
+              processingJobId: input.data.jobId,
+              ordinal: index + 1,
+            },
+          },
+          create: {
+            projectId: input.data.projectId,
+            videoId: input.data.videoId,
             processingJobId: input.data.jobId,
             ordinal: index + 1,
+            ...(moment.title ? { title: moment.title } : {}),
+            ...(moment.hook ? { hook: moment.hook } : {}),
+            startMs,
+            endMs,
+            durationMs: endMs - startMs,
+            viralScore: moment.score,
+            justification: moment.justification,
+            status: "QUEUED",
+            cropMode: "CENTER",
+            captionFontFamily: captionStyle.fontFamily,
+            captionFontSize: captionStyle.fontSize,
+            captionPrimaryColor: captionStyle.primaryColor,
+            captionHighlightColor: captionStyle.highlightColor,
+            captionOutlineColor: captionStyle.outlineColor,
+            captionPosition: captionStyle.position,
+            outputWidth,
+            outputHeight,
+            renderSettings: initialRenderSettings,
           },
-        },
-        create: {
-          projectId: input.data.projectId,
-          videoId: input.data.videoId,
-          processingJobId: input.data.jobId,
-          ordinal: index + 1,
-          ...(moment.title ? { title: moment.title } : {}),
-          ...(moment.hook ? { hook: moment.hook } : {}),
-          startMs,
-          endMs,
-          durationMs: endMs - startMs,
-          viralScore: moment.score,
-          justification: moment.justification,
-          status: "QUEUED",
-          cropMode: "CENTER",
-          captionFontFamily: captionStyle.fontFamily,
-          captionFontSize: captionStyle.fontSize,
-          captionPrimaryColor: captionStyle.primaryColor,
-          captionHighlightColor: captionStyle.highlightColor,
-          captionOutlineColor: captionStyle.outlineColor,
-          captionPosition: captionStyle.position,
-          outputWidth,
-          outputHeight,
-          renderSettings: initialRenderSettings,
-        },
-        update: {
-          ...(moment.title ? { title: moment.title } : {}),
-          ...(moment.hook ? { hook: moment.hook } : {}),
-          startMs,
-          endMs,
-          durationMs: endMs - startMs,
-          viralScore: moment.score,
-          justification: moment.justification,
-          status: "QUEUED",
-          cropMode: "CENTER",
-          captionFontFamily: captionStyle.fontFamily,
-          captionFontSize: captionStyle.fontSize,
-          captionPrimaryColor: captionStyle.primaryColor,
-          captionHighlightColor: captionStyle.highlightColor,
-          captionOutlineColor: captionStyle.outlineColor,
-          captionPosition: captionStyle.position,
-          outputStorageKey: null,
-          subtitleStorageKey: null,
-          outputSizeBytes: null,
-          failureCode: null,
-          failureMessage: null,
-          outputWidth,
-          outputHeight,
-          renderSettings: initialRenderSettings,
-        },
-      });
-    }));
+          update: {
+            ...(moment.title ? { title: moment.title } : {}),
+            ...(moment.hook ? { hook: moment.hook } : {}),
+            startMs,
+            endMs,
+            durationMs: endMs - startMs,
+            viralScore: moment.score,
+            justification: moment.justification,
+            status: "QUEUED",
+            cropMode: "CENTER",
+            captionFontFamily: captionStyle.fontFamily,
+            captionFontSize: captionStyle.fontSize,
+            captionPrimaryColor: captionStyle.primaryColor,
+            captionHighlightColor: captionStyle.highlightColor,
+            captionOutlineColor: captionStyle.outlineColor,
+            captionPosition: captionStyle.position,
+            outputStorageKey: null,
+            subtitleStorageKey: null,
+            outputSizeBytes: null,
+            failureCode: null,
+            failureMessage: null,
+            outputWidth,
+            outputHeight,
+            renderSettings: initialRenderSettings,
+          },
+        });
+      }),
+    );
   });
   if (!prepared) {
     await input.execution.checkpoint();
@@ -579,10 +671,13 @@ export class VideoPipeline {
       const endSeconds = clip.endMs / 1_000;
       const currentRenderSettings = renderSettingsObject(clip.renderSettings);
       const captionsEnabled = currentRenderSettings.captionsEnabled !== false;
-      const presetResult = captionPresetIdSchema.safeParse(currentRenderSettings.captionPresetId);
-      const captionPreset = CAPTION_PRESET_STYLES[
-        presetResult.success ? presetResult.data : "KARAOKE"
-      ];
+      const presetResult = captionPresetIdSchema.safeParse(
+        currentRenderSettings.captionPresetId,
+      );
+      const captionPreset =
+        CAPTION_PRESET_STYLES[
+          presetResult.success ? presetResult.data : "KARAOKE"
+        ];
       const words = captionsEnabled
         ? wordsForClip(context.transcript.words, startSeconds, endSeconds)
         : [];
@@ -594,13 +689,18 @@ export class VideoPipeline {
       }
 
       const subtitlePath = captionsEnabled
-        ? path.join(context.workingDirectory, `clip-${clip.id}-r${clip.revision}.ass`)
+        ? path.join(
+            context.workingDirectory,
+            `clip-${clip.id}-r${clip.revision}.ass`,
+          )
         : undefined;
       const outputPath = path.join(
         context.workingDirectory,
         `clip-${clip.id}-r${clip.revision}.mp4`,
       );
-      const backgroundMusic = backgroundMusicFromSettings(currentRenderSettings);
+      const backgroundMusic = backgroundMusicFromSettings(
+        currentRenderSettings,
+      );
       const effects = videoEffectsFromSettings(currentRenderSettings);
       const musicPath = backgroundMusic
         ? await resolveBackgroundMusicPath({
@@ -713,13 +813,20 @@ export class VideoPipeline {
       await renderProgressWrites;
       await context.execution.checkpoint();
 
-      const renderedProbe = await this.dependencies.videoTools.probe(outputPath);
+      const renderedProbe =
+        await this.dependencies.videoTools.probe(outputPath);
       try {
-        assertOutputDimensions(renderedProbe, clip.outputWidth, clip.outputHeight);
+        assertOutputDimensions(
+          renderedProbe,
+          clip.outputWidth,
+          clip.outputHeight,
+        );
       } catch (error) {
         throw new PipelineError(
           "OUTPUT_DIMENSIONS_MISMATCH",
-          error instanceof Error ? error.message : "Rendered output has invalid dimensions",
+          error instanceof Error
+            ? error.message
+            : "Rendered output has invalid dimensions",
           false,
           error,
         );
@@ -800,7 +907,11 @@ export class VideoPipeline {
         );
       }
       const updated = await prisma.clip.findUnique({ where: { id: clip.id } });
-      if (!updated) throw new PipelineError("CLIP_NOT_FOUND", `Clip ${clip.id} disappeared`);
+      if (!updated)
+        throw new PipelineError(
+          "CLIP_NOT_FOUND",
+          `Clip ${clip.id} disappeared`,
+        );
       await context.reporter.report({
         percent: progressEnd,
         databaseStage: "RENDERING_CLIPS",
@@ -813,7 +924,10 @@ export class VideoPipeline {
     } catch (error) {
       context.execution.throwIfAborted();
       const failure = normalizePipelineError(error);
-      if (failure.code !== "PROCESSING_CANCELED" && failure.code !== "JOB_EXECUTION_LOST") {
+      if (
+        failure.code !== "PROCESSING_CANCELED" &&
+        failure.code !== "JOB_EXECUTION_LOST"
+      ) {
         await prisma.clip
           .updateMany({
             where: {
@@ -846,15 +960,24 @@ export class VideoPipeline {
   ): Promise<ProcessVideoJobResult> {
     const { processingJob, video } = await activateJob(queueJob, data);
     if (processingJob.status === "COMPLETED" && processingJob.result) {
-      const result = processingJob.result as { videoId?: unknown; clipIds?: unknown };
+      const result = processingJob.result as {
+        videoId?: unknown;
+        clipIds?: unknown;
+      };
       if (result.videoId === data.videoId && Array.isArray(result.clipIds)) {
         return { videoId: data.videoId, clipIds: result.clipIds.map(String) };
       }
     }
 
     const expectedAttempt = queueJob.attemptsMade + 1;
-    const reporter = new JobProgressReporter(queueJob, data.jobId, expectedAttempt);
-    const workingDirectory = await createWorkingDirectory(this.dependencies.env);
+    const reporter = new JobProgressReporter(
+      queueJob,
+      data.jobId,
+      expectedAttempt,
+    );
+    const workingDirectory = await createWorkingDirectory(
+      this.dependencies.env,
+    );
     const execution = new JobExecutionGuard(data.jobId, expectedAttempt);
     try {
       await execution.start();
@@ -879,7 +1002,11 @@ export class VideoPipeline {
       });
       if (activatedVideo.count !== 1) {
         await assertNotCanceled(data.jobId);
-        throw new PipelineError("VIDEO_CLAIM_FAILED", "Video could not be claimed for processing", true);
+        throw new PipelineError(
+          "VIDEO_CLAIM_FAILED",
+          "Video could not be claimed for processing",
+          true,
+        );
       }
       await reporter.report(
         {
@@ -911,15 +1038,30 @@ export class VideoPipeline {
         },
         true,
       );
-      const probe = await this.dependencies.videoTools.probe(downloaded.path, execution.signal);
-      if (!probe.hasVideo) throw new PipelineError("SOURCE_WITHOUT_VIDEO", "Source has no video stream");
-      if (!probe.hasAudio) throw new PipelineError("SOURCE_WITHOUT_AUDIO", "Source has no audio stream");
+      const probe = await this.dependencies.videoTools.probe(
+        downloaded.path,
+        execution.signal,
+      );
+      if (!probe.hasVideo)
+        throw new PipelineError(
+          "SOURCE_WITHOUT_VIDEO",
+          "Source has no video stream",
+        );
+      if (!probe.hasAudio)
+        throw new PipelineError(
+          "SOURCE_WITHOUT_AUDIO",
+          "Source has no audio stream",
+        );
       let processingWindow: ProcessingWindow;
       try {
         processingWindow = resolveProcessingWindow({
           sourceDurationSeconds: probe.durationSeconds,
-          ...(data.trimStartSeconds !== undefined ? { startSeconds: data.trimStartSeconds } : {}),
-          ...(data.trimEndSeconds !== undefined ? { endSeconds: data.trimEndSeconds } : {}),
+          ...(data.trimStartSeconds !== undefined
+            ? { startSeconds: data.trimStartSeconds }
+            : {}),
+          ...(data.trimEndSeconds !== undefined
+            ? { endSeconds: data.trimEndSeconds }
+            : {}),
         });
       } catch (error) {
         throw new PipelineError(
@@ -934,7 +1076,10 @@ export class VideoPipeline {
           `The selected window must be at least ${minimumSourceSeconds} seconds to produce ${data.requestedClipCount} distinct clips`,
         );
       }
-      if (probe.durationSeconds > this.dependencies.env.MAX_SOURCE_DURATION_SECONDS) {
+      if (
+        probe.durationSeconds >
+        this.dependencies.env.MAX_SOURCE_DURATION_SECONDS
+      ) {
         throw new PipelineError(
           "SOURCE_TOO_LONG",
           `Source exceeds ${this.dependencies.env.MAX_SOURCE_DURATION_SECONDS} seconds`,
@@ -988,10 +1133,16 @@ export class VideoPipeline {
         execution,
       });
 
-      const completedClips: Clip[] = [];
-      for (const [index, clip] of clips.entries()) {
-        completedClips.push(
-          await this.renderAndUploadClip({
+      // A bounded pool cuts multi-clip latency without saturating CPU and RAM.
+      const completedClips = new Array<Clip>(clips.length);
+      let nextClipIndex = 0;
+      const renderNext = async (): Promise<void> => {
+        while (true) {
+          const index = nextClipIndex;
+          nextClipIndex += 1;
+          const clip = clips[index];
+          if (!clip) return;
+          completedClips[index] = await this.renderAndUploadClip({
             clip,
             video,
             sourcePath: downloaded.path,
@@ -1004,10 +1155,20 @@ export class VideoPipeline {
             total: clips.length,
             force: false,
             execution,
-          }),
-        );
-      }
-
+          });
+        }
+      };
+      await Promise.all(
+        Array.from(
+          {
+            length: Math.min(
+              this.dependencies.env.RENDER_CONCURRENCY,
+              clips.length,
+            ),
+          },
+          () => renderNext(),
+        ),
+      );
       await reporter.report(
         {
           percent: 97,
@@ -1046,18 +1207,23 @@ export class VideoPipeline {
           true,
         );
       }
-      await queueJob.updateProgress({
-        percent: 100,
-        stage: "COMPLETED",
-        message: "Processamento concluído",
-      }).catch(() => undefined);
+      await queueJob
+        .updateProgress({
+          percent: 100,
+          stage: "COMPLETED",
+          message: "Processamento concluído",
+        })
+        .catch(() => undefined);
       return result;
     } catch (error) {
       execution.throwIfAborted();
       throw error;
     } finally {
       execution.stop();
-      await removeWorkingDirectory(workingDirectory, this.dependencies.env).catch(() => undefined);
+      await removeWorkingDirectory(
+        workingDirectory,
+        this.dependencies.env,
+      ).catch(() => undefined);
     }
   }
 
@@ -1083,7 +1249,10 @@ export class VideoPipeline {
           storageKey: result.storageKey,
         };
       }
-      throw new PipelineError("JOB_RESULT_MISSING", "Completed export has no valid result");
+      throw new PipelineError(
+        "JOB_RESULT_MISSING",
+        "Completed export has no valid result",
+      );
     }
     const clip = await prisma.clip.findFirst({
       where: {
@@ -1093,15 +1262,28 @@ export class VideoPipeline {
         processingJobId: data.jobId,
       },
     });
-    if (!clip) throw new PipelineError("CLIP_NOT_FOUND", `Clip ${data.clipId} was not found`);
+    if (!clip)
+      throw new PipelineError(
+        "CLIP_NOT_FOUND",
+        `Clip ${data.clipId} was not found`,
+      );
     const transcript = storedTranscript(video);
     if (!transcript) {
-      throw new PipelineError("TRANSCRIPT_NOT_FOUND", "Video has no word-level transcript");
+      throw new PipelineError(
+        "TRANSCRIPT_NOT_FOUND",
+        "Video has no word-level transcript",
+      );
     }
 
     const expectedAttempt = queueJob.attemptsMade + 1;
-    const reporter = new JobProgressReporter(queueJob, data.jobId, expectedAttempt);
-    const workingDirectory = await createWorkingDirectory(this.dependencies.env);
+    const reporter = new JobProgressReporter(
+      queueJob,
+      data.jobId,
+      expectedAttempt,
+    );
+    const workingDirectory = await createWorkingDirectory(
+      this.dependencies.env,
+    );
     const execution = new JobExecutionGuard(data.jobId, expectedAttempt);
     try {
       await execution.start();
@@ -1119,7 +1301,10 @@ export class VideoPipeline {
         : video.sourceUrl
           ? { kind: "URL", url: video.sourceUrl }
           : (() => {
-              throw new PipelineError("SOURCE_MISSING", "Video has no readable source");
+              throw new PipelineError(
+                "SOURCE_MISSING",
+                "Video has no readable source",
+              );
             })();
       const downloaded = await downloadSource({
         source,
@@ -1143,7 +1328,10 @@ export class VideoPipeline {
         execution,
       });
       if (!rendered.outputStorageKey) {
-        throw new PipelineError("OUTPUT_MISSING", "Rendered clip has no storage key");
+        throw new PipelineError(
+          "OUTPUT_MISSING",
+          "Rendered clip has no storage key",
+        );
       }
 
       const result: ExportClipJobResult = {
@@ -1165,18 +1353,23 @@ export class VideoPipeline {
           true,
         );
       }
-      await queueJob.updateProgress({
-        percent: 100,
-        stage: "COMPLETED",
-        message: "Exportação concluída",
-      }).catch(() => undefined);
+      await queueJob
+        .updateProgress({
+          percent: 100,
+          stage: "COMPLETED",
+          message: "Exportação concluída",
+        })
+        .catch(() => undefined);
       return result;
     } catch (error) {
       execution.throwIfAborted();
       throw error;
     } finally {
       execution.stop();
-      await removeWorkingDirectory(workingDirectory, this.dependencies.env).catch(() => undefined);
+      await removeWorkingDirectory(
+        workingDirectory,
+        this.dependencies.env,
+      ).catch(() => undefined);
     }
   }
 }

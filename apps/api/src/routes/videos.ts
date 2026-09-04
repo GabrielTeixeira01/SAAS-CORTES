@@ -28,9 +28,14 @@ import {
   assertStorageCapacity,
   assertUploadCapacity,
   assertUsageAdmission,
+  getUserQueuePriority,
   lockUserAdmission,
 } from "../lib/admission.js";
-import { parseWith, requireCurrentUser, requireVerifiedUser } from "../lib/http.js";
+import {
+  parseWith,
+  requireCurrentUser,
+  requireVerifiedUser,
+} from "../lib/http.js";
 import { assertBackgroundMusicAvailable } from "../lib/music.js";
 import { findOwnedProject, findOwnedVideo } from "../lib/ownership.js";
 import { presentJob, presentVideo } from "../lib/presenters.js";
@@ -60,7 +65,8 @@ async function markQueueFailure(input: {
   fallbackVideoStatus: VideoStatus;
   error: unknown;
 }) {
-  const message = input.error instanceof Error ? input.error.message : "Queue unavailable";
+  const message =
+    input.error instanceof Error ? input.error.message : "Queue unavailable";
   await prisma.$transaction([
     prisma.processingJob.updateMany({
       where: { id: input.jobId, status: ProcessingJobStatus.QUEUED },
@@ -76,7 +82,8 @@ async function markQueueFailure(input: {
       data: {
         status: input.fallbackVideoStatus,
         failureCode: "QUEUE_PUBLISH_FAILED",
-        failureMessage: "The processing job could not be queued. Please try again.",
+        failureMessage:
+          "The processing job could not be queued. Please try again.",
       },
     }),
   ]);
@@ -89,11 +96,19 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     const input = parseWith(videoUrlMetadataSchema, request.body);
 
     try {
-      return await inspectRemoteVideo(input.url, {
+      const metadata = await inspectRemoteVideo(input.url, {
         executable: env.YTDLP_PATH,
         timeoutMs: env.YTDLP_METADATA_TIMEOUT_MS,
         maxConcurrency: env.YTDLP_METADATA_MAX_CONCURRENCY,
       });
+      if (metadata.durationSeconds > env.MAX_SOURCE_DURATION_SECONDS) {
+        throw new AppError(
+          "USAGE_LIMIT_EXCEEDED",
+          `O vídeo deve ter no máximo ${Math.floor(env.MAX_SOURCE_DURATION_SECONDS / 60)} minutos.`,
+          422,
+        );
+      }
+      return metadata;
     } catch (error) {
       if (error instanceof AppError) throw error;
       if (error instanceof MetadataInspectionBusyError) {
@@ -115,172 +130,371 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/projects/:projectId/videos/upload-url", async (request, reply) => {
-    const env = getEnv();
-    const user = requireVerifiedUser(request);
-    const { projectId } = parseWith(projectParamsSchema, request.params);
-    const input = parseWith(requestVideoUploadSchema, request.body);
-    await findOwnedProject(user.id, projectId);
-    await Promise.all([
-      assertUsageAdmission(user.id),
-      assertUploadCapacity(user.id),
-      assertStorageCapacity(user.id, input.sizeBytes),
-    ]);
-    if (input.sizeBytes > env.MAX_UPLOAD_BYTES) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        `Video exceeds the ${env.MAX_UPLOAD_BYTES} byte upload limit`,
-        413,
-      );
-    }
-
-    const videoId = randomUUID();
-    const key = buildOriginalKey({
-      userId: user.id,
-      projectId,
-      videoId,
-      filename: input.filename,
-    });
-    const upload = await storage.createPresignedUpload({
-      key,
-      contentType: input.mimeType,
-      contentLength: input.sizeBytes,
-      expiresInSeconds: env.UPLOAD_URL_TTL_SECONDS,
-    });
-    const video = await prisma.$transaction(async (transaction) => {
-      await lockUserAdmission(transaction, user.id);
-      const activeProject = await transaction.project.findFirst({
-        where: { id: projectId, userId: user.id, archivedAt: null },
-        select: { id: true },
-      });
-      if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
-      await assertUsageAdmission(user.id, transaction);
-      await assertUploadCapacity(user.id, transaction);
-      await assertStorageCapacity(user.id, input.sizeBytes, transaction);
-      return transaction.video.create({
-        data: {
-          id: videoId,
-          projectId,
-          sourceType: VideoSourceType.UPLOAD,
-          status: VideoStatus.UPLOADING,
-          originalFilename: input.filename,
-          sourceStorageKey: key,
-          sourceMimeType: input.mimeType,
-          sourceSizeBytes: BigInt(input.sizeBytes),
-        },
-      });
-    });
-    return reply.code(201).send({
-      video: presentVideo(video),
-      upload: {
-        method: "PUT",
-        url: upload.url,
-        headers: upload.headers ?? { "content-type": input.mimeType },
-        expiresAt: upload.expiresAt,
-      },
-    });
-  });
-
-  fastify.post("/projects/:projectId/videos/:videoId/complete", async (request, reply) => {
-    const user = requireVerifiedUser(request);
-    const { projectId, videoId } = parseWith(videoInProjectParamsSchema, request.params);
-    const input = parseWith(completeVideoUploadSchema, request.body ?? {});
-    const video = await findOwnedVideo(user.id, videoId);
-    await assertBackgroundMusicAvailable({
-      music: input.backgroundMusic,
-      userId: user.id,
-      projectId,
-    });
-    if (video.projectId !== projectId || video.sourceType !== VideoSourceType.UPLOAD) {
-      throw new AppError("NOT_FOUND", "Uploaded video not found in this project", 404);
-    }
-
-    if (
-      alreadyProcessingStatuses.has(video.status)
-    ) {
-      const existingJob = await prisma.processingJob.findFirst({
-        where: { videoId, type: ProcessingJobType.FULL_PIPELINE },
-        orderBy: { createdAt: "desc" },
-      });
-      if (existingJob) {
-        return reply.send({
-          video: presentVideo(video),
-          job: presentJob(existingJob),
-          idempotent: true,
-        });
+  fastify.post(
+    "/projects/:projectId/videos/upload-url",
+    async (request, reply) => {
+      const env = getEnv();
+      const user = requireVerifiedUser(request);
+      const { projectId } = parseWith(projectParamsSchema, request.params);
+      const input = parseWith(requestVideoUploadSchema, request.body);
+      await findOwnedProject(user.id, projectId);
+      await Promise.all([
+        assertUsageAdmission(user.id),
+        assertUploadCapacity(user.id),
+        assertStorageCapacity(user.id, input.sizeBytes),
+      ]);
+      if (input.sizeBytes > env.MAX_UPLOAD_BYTES) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          `Video exceeds the ${env.MAX_UPLOAD_BYTES} byte upload limit`,
+          413,
+        );
       }
-    }
 
-    if (!video.sourceStorageKey) {
-      throw new AppError("INVALID_VIDEO_STATE", "Video has no upload storage key", 409);
-    }
-    await Promise.all([assertUsageAdmission(user.id), assertJobCapacity(user.id)]);
-    const object = await storage.headObject(video.sourceStorageKey);
-    if (!object.exists) {
-      throw new AppError("UPLOAD_NOT_FOUND", "Uploaded object was not found", 409);
-    }
-    if (
-      video.sourceSizeBytes !== null &&
-      object.contentLength !== undefined &&
-      BigInt(object.contentLength) !== video.sourceSizeBytes
-    ) {
-      throw new AppError("INVALID_VIDEO_STATE", "Uploaded object size does not match", 409);
-    }
-    if (
-      video.sourceMimeType &&
-      object.contentType &&
-      object.contentType.split(";")[0]?.trim().toLowerCase() !== video.sourceMimeType.toLowerCase()
-    ) {
-      throw new AppError("INVALID_VIDEO_STATE", "Uploaded object content type does not match", 409);
-    }
-    if (input.etag && object.etag && normalizeEtag(input.etag) !== normalizeEtag(object.etag)) {
-      throw new AppError("INVALID_VIDEO_STATE", "Uploaded object ETag does not match", 409);
-    }
-
-    const jobId = randomUUID();
-    const queueData: ProcessVideoJobData = {
-      jobId,
-      videoId,
-      projectId,
-      userId: user.id,
-      source: { kind: "UPLOAD", storageKey: video.sourceStorageKey },
-      requestedClipCount: input.requestedClipCount,
-      ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
-      ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
-      ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
-      ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
-      ...(input.backgroundMusic !== undefined ? { backgroundMusic: input.backgroundMusic } : {}),
-      ...(input.captions !== undefined ? { captions: input.captions } : {}),
-      captionLanguage: input.captionLanguage,
-      ...(input.captionFontSize !== undefined ? { captionFontSize: input.captionFontSize } : {}),
-      ...(input.captionPosition !== undefined ? { captionPosition: input.captionPosition } : {}),
-    };
-    let queued;
-    try {
-      queued = await prisma.$transaction(async (transaction) => {
+      const videoId = randomUUID();
+      const key = buildOriginalKey({
+        userId: user.id,
+        projectId,
+        videoId,
+        filename: input.filename,
+      });
+      const upload = await storage.createPresignedUpload({
+        key,
+        contentType: input.mimeType,
+        contentLength: input.sizeBytes,
+        expiresInSeconds: env.UPLOAD_URL_TTL_SECONDS,
+      });
+      const video = await prisma.$transaction(async (transaction) => {
         await lockUserAdmission(transaction, user.id);
         const activeProject = await transaction.project.findFirst({
           where: { id: projectId, userId: user.id, archivedAt: null },
           select: { id: true },
         });
-        if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
+        if (!activeProject)
+          throw new AppError("NOT_FOUND", "Project not found", 404);
         await assertUsageAdmission(user.id, transaction);
-        await assertJobCapacity(user.id, transaction);
-        const updated = await transaction.video.updateMany({
-          where: {
-            id: videoId,
-            status: { in: [VideoStatus.UPLOADING, VideoStatus.READY, VideoStatus.FAILED] },
-          },
+        await assertUploadCapacity(user.id, transaction);
+        await assertStorageCapacity(user.id, input.sizeBytes, transaction);
+        return transaction.video.create({
           data: {
-            status: VideoStatus.QUEUED,
-            uploadedAt: video.uploadedAt ?? new Date(),
-            failureCode: null,
-            failureMessage: null,
+            id: videoId,
+            projectId,
+            sourceType: VideoSourceType.UPLOAD,
+            status: VideoStatus.UPLOADING,
+            originalFilename: input.filename,
+            sourceStorageKey: key,
+            sourceMimeType: input.mimeType,
+            sourceSizeBytes: BigInt(input.sizeBytes),
           },
         });
-        if (updated.count !== 1) {
-          throw new AppError("CONFLICT", "Video processing was already queued", 409);
+      });
+      return reply.code(201).send({
+        video: presentVideo(video),
+        upload: {
+          method: "PUT",
+          url: upload.url,
+          headers: upload.headers ?? { "content-type": input.mimeType },
+          expiresAt: upload.expiresAt,
+        },
+      });
+    },
+  );
+
+  fastify.post(
+    "/projects/:projectId/videos/:videoId/complete",
+    async (request, reply) => {
+      const user = requireVerifiedUser(request);
+      const { projectId, videoId } = parseWith(
+        videoInProjectParamsSchema,
+        request.params,
+      );
+      const input = parseWith(completeVideoUploadSchema, request.body ?? {});
+      const video = await findOwnedVideo(user.id, videoId);
+      await assertBackgroundMusicAvailable({
+        music: input.backgroundMusic,
+        userId: user.id,
+        projectId,
+      });
+      if (
+        video.projectId !== projectId ||
+        video.sourceType !== VideoSourceType.UPLOAD
+      ) {
+        throw new AppError(
+          "NOT_FOUND",
+          "Uploaded video not found in this project",
+          404,
+        );
+      }
+
+      if (alreadyProcessingStatuses.has(video.status)) {
+        const existingJob = await prisma.processingJob.findFirst({
+          where: { videoId, type: ProcessingJobType.FULL_PIPELINE },
+          orderBy: { createdAt: "desc" },
+        });
+        if (existingJob) {
+          return reply.send({
+            video: presentVideo(video),
+            job: presentJob(existingJob),
+            idempotent: true,
+          });
         }
+      }
+
+      if (!video.sourceStorageKey) {
+        throw new AppError(
+          "INVALID_VIDEO_STATE",
+          "Video has no upload storage key",
+          409,
+        );
+      }
+      await Promise.all([
+        assertUsageAdmission(user.id),
+        assertJobCapacity(user.id),
+      ]);
+      const object = await storage.headObject(video.sourceStorageKey);
+      if (!object.exists) {
+        throw new AppError(
+          "UPLOAD_NOT_FOUND",
+          "Uploaded object was not found",
+          409,
+        );
+      }
+      if (
+        video.sourceSizeBytes !== null &&
+        object.contentLength !== undefined &&
+        BigInt(object.contentLength) !== video.sourceSizeBytes
+      ) {
+        throw new AppError(
+          "INVALID_VIDEO_STATE",
+          "Uploaded object size does not match",
+          409,
+        );
+      }
+      if (
+        video.sourceMimeType &&
+        object.contentType &&
+        object.contentType.split(";")[0]?.trim().toLowerCase() !==
+          video.sourceMimeType.toLowerCase()
+      ) {
+        throw new AppError(
+          "INVALID_VIDEO_STATE",
+          "Uploaded object content type does not match",
+          409,
+        );
+      }
+      if (
+        input.etag &&
+        object.etag &&
+        normalizeEtag(input.etag) !== normalizeEtag(object.etag)
+      ) {
+        throw new AppError(
+          "INVALID_VIDEO_STATE",
+          "Uploaded object ETag does not match",
+          409,
+        );
+      }
+
+      const jobId = randomUUID();
+      const queueData: ProcessVideoJobData = {
+        jobId,
+        videoId,
+        projectId,
+        userId: user.id,
+        source: { kind: "UPLOAD", storageKey: video.sourceStorageKey },
+        requestedClipCount: input.requestedClipCount,
+        ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
+        ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
+        ...(input.trimStartSeconds !== undefined
+          ? { trimStartSeconds: input.trimStartSeconds }
+          : {}),
+        ...(input.trimEndSeconds !== undefined
+          ? { trimEndSeconds: input.trimEndSeconds }
+          : {}),
+        ...(input.backgroundMusic !== undefined
+          ? { backgroundMusic: input.backgroundMusic }
+          : {}),
+        ...(input.captions !== undefined ? { captions: input.captions } : {}),
+        captionLanguage: input.captionLanguage,
+        ...(input.captionFontSize !== undefined
+          ? { captionFontSize: input.captionFontSize }
+          : {}),
+        ...(input.captionPosition !== undefined
+          ? { captionPosition: input.captionPosition }
+          : {}),
+      };
+      let queued;
+      try {
+        queued = await prisma.$transaction(async (transaction) => {
+          await lockUserAdmission(transaction, user.id);
+          const activeProject = await transaction.project.findFirst({
+            where: { id: projectId, userId: user.id, archivedAt: null },
+            select: { id: true },
+          });
+          if (!activeProject)
+            throw new AppError("NOT_FOUND", "Project not found", 404);
+          await assertUsageAdmission(user.id, transaction);
+          await assertJobCapacity(user.id, transaction);
+          const updated = await transaction.video.updateMany({
+            where: {
+              id: videoId,
+              status: {
+                in: [
+                  VideoStatus.UPLOADING,
+                  VideoStatus.READY,
+                  VideoStatus.FAILED,
+                ],
+              },
+            },
+            data: {
+              status: VideoStatus.QUEUED,
+              uploadedAt: video.uploadedAt ?? new Date(),
+              failureCode: null,
+              failureMessage: null,
+            },
+          });
+          if (updated.count !== 1) {
+            throw new AppError(
+              "CONFLICT",
+              "Video processing was already queued",
+              409,
+            );
+          }
+          const job = await transaction.processingJob.create({
+            data: {
+              id: jobId,
+              projectId,
+              videoId,
+              type: ProcessingJobType.FULL_PIPELINE,
+              status: ProcessingJobStatus.QUEUED,
+              stage: ProcessingStage.QUEUED,
+              progress: 0,
+              queueJobId: jobId,
+              payload: queueData,
+            },
+          });
+          const updatedVideo = await transaction.video.findUniqueOrThrow({
+            where: { id: videoId },
+          });
+          return { job, video: updatedVideo };
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.code === "CONFLICT") {
+          const existingJob = await prisma.processingJob.findFirst({
+            where: { videoId, type: ProcessingJobType.FULL_PIPELINE },
+            orderBy: { createdAt: "desc" },
+          });
+          const currentVideo = await prisma.video.findUniqueOrThrow({
+            where: { id: videoId },
+          });
+          if (existingJob) {
+            return reply.send({
+              video: presentVideo(currentVideo),
+              job: presentJob(existingJob),
+              idempotent: true,
+            });
+          }
+        }
+        throw error;
+      }
+
+      try {
+        const priority = await getUserQueuePriority(user.id);
+        await enqueueProcessVideo(queueData, { priority });
+      } catch (error) {
+        request.log.error(
+          { err: error, jobId, videoId },
+          "Failed to publish processing job",
+        );
+        await markQueueFailure({
+          jobId,
+          videoId,
+          fallbackVideoStatus: VideoStatus.READY,
+          error,
+        });
+        throw new AppError(
+          "QUEUE_ERROR",
+          "Processing queue is temporarily unavailable",
+          503,
+        );
+      }
+      return reply.code(202).send({
+        video: presentVideo(queued.video),
+        job: presentJob(queued.job),
+        idempotent: false,
+      });
+    },
+  );
+
+  fastify.post(
+    "/projects/:projectId/videos/from-url",
+    async (request, reply) => {
+      const user = requireVerifiedUser(request);
+      const { projectId } = parseWith(projectParamsSchema, request.params);
+      const input = parseWith(ingestVideoFromUrlSchema, request.body);
+      const canonicalYouTubeUrl = canonicalizeYouTubeVideoUrl(input.url);
+      const url = await resolvePublicRemoteVideoUrl(
+        (canonicalYouTubeUrl ?? new URL(input.url)).href,
+      );
+      await findOwnedProject(user.id, projectId);
+      await assertBackgroundMusicAvailable({
+        music: input.backgroundMusic,
+        userId: user.id,
+        projectId,
+      });
+      await Promise.all([
+        assertUsageAdmission(user.id),
+        assertJobCapacity(user.id),
+      ]);
+
+      const videoId = randomUUID();
+      const jobId = randomUUID();
+      const queueData: ProcessVideoJobData = {
+        jobId,
+        videoId,
+        projectId,
+        userId: user.id,
+        source: { kind: "URL", url: url.toString() },
+        requestedClipCount: input.requestedClipCount,
+        ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
+        ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
+        ...(input.trimStartSeconds !== undefined
+          ? { trimStartSeconds: input.trimStartSeconds }
+          : {}),
+        ...(input.trimEndSeconds !== undefined
+          ? { trimEndSeconds: input.trimEndSeconds }
+          : {}),
+        ...(input.backgroundMusic !== undefined
+          ? { backgroundMusic: input.backgroundMusic }
+          : {}),
+        ...(input.captions !== undefined ? { captions: input.captions } : {}),
+        captionLanguage: input.captionLanguage,
+        ...(input.captionFontSize !== undefined
+          ? { captionFontSize: input.captionFontSize }
+          : {}),
+        ...(input.captionPosition !== undefined
+          ? { captionPosition: input.captionPosition }
+          : {}),
+      };
+      const created = await prisma.$transaction(async (transaction) => {
+        await lockUserAdmission(transaction, user.id);
+        const activeProject = await transaction.project.findFirst({
+          where: { id: projectId, userId: user.id, archivedAt: null },
+          select: { id: true },
+        });
+        if (!activeProject)
+          throw new AppError("NOT_FOUND", "Project not found", 404);
+        await assertUsageAdmission(user.id, transaction);
+        await assertJobCapacity(user.id, transaction);
+        const video = await transaction.video.create({
+          data: {
+            id: videoId,
+            projectId,
+            sourceType: VideoSourceType.URL,
+            sourceUrl: url.toString(),
+            originalFilename: input.title ?? url.hostname,
+            status: VideoStatus.QUEUED,
+          },
+        });
         const job = await transaction.processingJob.create({
           data: {
             id: jobId,
@@ -294,130 +508,34 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
             payload: queueData,
           },
         });
-        const updatedVideo = await transaction.video.findUniqueOrThrow({ where: { id: videoId } });
-        return { job, video: updatedVideo };
+        return { video, job };
       });
-    } catch (error) {
-      if (error instanceof AppError && error.code === "CONFLICT") {
-        const existingJob = await prisma.processingJob.findFirst({
-          where: { videoId, type: ProcessingJobType.FULL_PIPELINE },
-          orderBy: { createdAt: "desc" },
-        });
-        const currentVideo = await prisma.video.findUniqueOrThrow({ where: { id: videoId } });
-        if (existingJob) {
-          return reply.send({
-            video: presentVideo(currentVideo),
-            job: presentJob(existingJob),
-            idempotent: true,
-          });
-        }
-      }
-      throw error;
-    }
-
-    try {
-      await enqueueProcessVideo(queueData);
-    } catch (error) {
-      request.log.error({ err: error, jobId, videoId }, "Failed to publish processing job");
-      await markQueueFailure({
-        jobId,
-        videoId,
-        fallbackVideoStatus: VideoStatus.READY,
-        error,
-      });
-      throw new AppError("QUEUE_ERROR", "Processing queue is temporarily unavailable", 503);
-    }
-    return reply.code(202).send({
-      video: presentVideo(queued.video),
-      job: presentJob(queued.job),
-      idempotent: false,
-    });
-  });
-
-  fastify.post("/projects/:projectId/videos/from-url", async (request, reply) => {
-    const user = requireVerifiedUser(request);
-    const { projectId } = parseWith(projectParamsSchema, request.params);
-    const input = parseWith(ingestVideoFromUrlSchema, request.body);
-    const canonicalYouTubeUrl = canonicalizeYouTubeVideoUrl(input.url);
-    const url = await resolvePublicRemoteVideoUrl((canonicalYouTubeUrl ?? new URL(input.url)).href);
-    await findOwnedProject(user.id, projectId);
-    await assertBackgroundMusicAvailable({
-      music: input.backgroundMusic,
-      userId: user.id,
-      projectId,
-    });
-    await Promise.all([assertUsageAdmission(user.id), assertJobCapacity(user.id)]);
-
-    const videoId = randomUUID();
-    const jobId = randomUUID();
-    const queueData: ProcessVideoJobData = {
-      jobId,
-      videoId,
-      projectId,
-      userId: user.id,
-      source: { kind: "URL", url: url.toString() },
-      requestedClipCount: input.requestedClipCount,
-      ...(input.outputWidth ? { outputWidth: input.outputWidth } : {}),
-      ...(input.outputHeight ? { outputHeight: input.outputHeight } : {}),
-      ...(input.trimStartSeconds !== undefined ? { trimStartSeconds: input.trimStartSeconds } : {}),
-      ...(input.trimEndSeconds !== undefined ? { trimEndSeconds: input.trimEndSeconds } : {}),
-      ...(input.backgroundMusic !== undefined ? { backgroundMusic: input.backgroundMusic } : {}),
-      ...(input.captions !== undefined ? { captions: input.captions } : {}),
-      captionLanguage: input.captionLanguage,
-      ...(input.captionFontSize !== undefined ? { captionFontSize: input.captionFontSize } : {}),
-      ...(input.captionPosition !== undefined ? { captionPosition: input.captionPosition } : {}),
-    };
-    const created = await prisma.$transaction(async (transaction) => {
-      await lockUserAdmission(transaction, user.id);
-      const activeProject = await transaction.project.findFirst({
-        where: { id: projectId, userId: user.id, archivedAt: null },
-        select: { id: true },
-      });
-      if (!activeProject) throw new AppError("NOT_FOUND", "Project not found", 404);
-      await assertUsageAdmission(user.id, transaction);
-      await assertJobCapacity(user.id, transaction);
-      const video = await transaction.video.create({
-        data: {
-          id: videoId,
-          projectId,
-          sourceType: VideoSourceType.URL,
-          sourceUrl: url.toString(),
-          originalFilename: input.title ?? url.hostname,
-          status: VideoStatus.QUEUED,
-        },
-      });
-      const job = await transaction.processingJob.create({
-        data: {
-          id: jobId,
-          projectId,
+      try {
+        const priority = await getUserQueuePriority(user.id);
+        await enqueueProcessVideo(queueData, { priority });
+      } catch (error) {
+        request.log.error(
+          { err: error, jobId, videoId },
+          "Failed to publish URL processing job",
+        );
+        await markQueueFailure({
+          jobId,
           videoId,
-          type: ProcessingJobType.FULL_PIPELINE,
-          status: ProcessingJobStatus.QUEUED,
-          stage: ProcessingStage.QUEUED,
-          progress: 0,
-          queueJobId: jobId,
-          payload: queueData,
-        },
+          fallbackVideoStatus: VideoStatus.FAILED,
+          error,
+        });
+        throw new AppError(
+          "QUEUE_ERROR",
+          "Processing queue is temporarily unavailable",
+          503,
+        );
+      }
+      return reply.code(202).send({
+        video: presentVideo(created.video),
+        job: presentJob(created.job),
       });
-      return { video, job };
-    });
-    try {
-      await enqueueProcessVideo(queueData);
-    } catch (error) {
-      request.log.error({ err: error, jobId, videoId }, "Failed to publish URL processing job");
-      await markQueueFailure({
-        jobId,
-        videoId,
-        fallbackVideoStatus: VideoStatus.FAILED,
-        error,
-      });
-      throw new AppError("QUEUE_ERROR", "Processing queue is temporarily unavailable", 503);
-    }
-    return reply.code(202).send({
-      video: presentVideo(created.video),
-      job: presentJob(created.job),
-    });
-  });
+    },
+  );
 
   fastify.get("/projects/:projectId/videos", async (request) => {
     const user = requireCurrentUser(request);
@@ -434,7 +552,7 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     const page = hasMore ? videos.slice(0, query.limit) : videos;
     return {
       videos: page.map(presentVideo),
-      nextCursor: hasMore ? page.at(-1)?.id ?? null : null,
+      nextCursor: hasMore ? (page.at(-1)?.id ?? null) : null,
     };
   });
 
