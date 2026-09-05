@@ -13,7 +13,13 @@ type Props = {
   onDuration(durationMs: number): void;
 };
 
-const segmentColors = ["#a78bfa", "#c8ff65", "#f8c76a", "#64d991", "#8fa6ff"];
+const segmentColors = [
+  { borderColor: "var(--accent)", backgroundColor: "rgba(240, 215, 122, 0.18)" },
+  { borderColor: "var(--cyan)", backgroundColor: "rgba(215, 189, 99, 0.16)" },
+  { borderColor: "var(--emerald)", backgroundColor: "rgba(229, 204, 118, 0.15)" },
+  { borderColor: "#bca653", backgroundColor: "rgba(188, 166, 83, 0.16)" },
+  { borderColor: "var(--muted-strong)", backgroundColor: "rgba(199, 201, 207, 0.12)" },
+];
 
 export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -74,11 +80,11 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
         </div>
         <div className="legend" style={{ display: "flex", gap: "16px", fontSize: "12px", fontFamily: "monospace" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "#38bdf8", display: "inline-block" }} />
+            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--accent)", display: "inline-block" }} />
             Alto potencial
           </span>
           <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "#f59e0b", display: "inline-block" }} />
+            <i style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--cyan)", display: "inline-block" }} />
             Potencial moderado
           </span>
         </div>
@@ -156,7 +162,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
               const isHot = matchingClip && matchingClip.score >= 80;
               const isWarm = matchingClip && matchingClip.score < 80;
               const h = matchingClip ? 40 + ((index * 19) % 32) : 14 + ((index * 13) % 22);
-              const bg = isHot ? "linear-gradient(to top, #a78bfa, rgba(167,139,250,0.28))" : isWarm ? "linear-gradient(to top, #f8c76a, rgba(248,199,106,0.26))" : "var(--line-light)";
+              const bg = isHot ? "linear-gradient(to top, var(--accent), rgba(240,215,122,0.28))" : isWarm ? "linear-gradient(to top, var(--cyan), rgba(215,189,99,0.26))" : "var(--line-light)";
               return <i key={index} style={{ flex: 1, borderRadius: "2px 2px 0 0", minWidth: "2px", height: `${h}px`, background: bg }} />;
             })}
           </div>
@@ -172,8 +178,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
                 bottom: "6px",
                 left: `${(clip.startMs / inferredDuration) * 100}%`,
                 width: `${Math.max(1.5, ((clip.endMs - clip.startMs) / inferredDuration) * 100)}%`,
-                borderColor: segmentColors[index % segmentColors.length],
-                backgroundColor: `${segmentColors[index % segmentColors.length]}22`,
+                ...segmentColors[index % segmentColors.length],
                 borderRadius: "6px",
                 border: "1px solid",
                 cursor: "pointer",
@@ -185,11 +190,11 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
                 playClip(clip);
               }}
             >
-              <span style={{ fontSize: "9px", fontWeight: 800, color: "#fff", padding: "2px 4px" }}>#{index + 1}</span>
+              <span style={{ fontSize: "9px", fontWeight: 800, color: "#111216", padding: "2px 4px" }}>#{index + 1}</span>
             </button>
           ))}
 
-          <span className="timeline-playhead" style={{ position: "absolute", top: 0, bottom: 0, width: "2px", background: "#fff", left: `${(currentMs / inferredDuration) * 100}%` }} />
+          <span className="timeline-playhead" style={{ position: "absolute", top: 0, bottom: 0, width: "2px", background: "var(--accent)", left: `${(currentMs / inferredDuration) * 100}%` }} />
         </div>
 
         <div className="timeline-legend" style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", marginTop: "8px" }}>

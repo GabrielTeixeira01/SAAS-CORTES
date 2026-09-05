@@ -8,10 +8,10 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: "#090b0e",
-        panel: "#11151a",
-        acid: "#ffffff",
-        cyan: "#6fe7f2",
+        ink: "#08090c",
+        panel: "#111217",
+        acid: "#f0d77a",
+        cyan: "#d7bd63",
       },
       boxShadow: {
         glow: "0 0 50px rgba(255, 255, 255, 0.10)",

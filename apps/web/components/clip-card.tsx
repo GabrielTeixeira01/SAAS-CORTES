@@ -610,7 +610,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
                 step={0.1}
                 value={(startMs / 1000).toFixed(1)}
                 onChange={(event) => setStartMs(Number(event.target.value) * 1000)}
-                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }}
+                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}
               />
             </label>
             <label style={{ fontSize: "10px", color: "var(--muted)" }}>
@@ -621,7 +621,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
                 step={0.1}
                 value={(endMs / 1000).toFixed(1)}
                 onChange={(event) => setEndMs(Number(event.target.value) * 1000)}
-                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "rgba(255,255,255,0.04)", color: "#fff" }}
+                style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}
               />
             </label>
           </div>
@@ -641,7 +641,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
             <div className="style-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", margin: "10px 0" }}>
               <label style={{ fontSize: "10px", color: "var(--muted)" }}>
                 Fonte
-                <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                <select value={style.fontFamily} onChange={(event) => setStyle({ ...style, fontFamily: event.target.value })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}>
                   <option value="Montserrat Black">Montserrat Black</option>
                   <option value="Montserrat">Montserrat</option>
                   <option>Roboto</option>
@@ -649,7 +649,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
               </label>
               <label style={{ fontSize: "10px", color: "var(--muted)" }}>
                 Posição
-                <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "#0e1117", color: "#fff" }}>
+                <select value={style.position} onChange={(event) => setStyle({ ...style, position: event.target.value as SubtitleStyle["position"] })} style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}>
                   <option value="TOP">Topo</option>
                   <option value="CENTER">Centro</option>
                   <option value="BOTTOM">Base</option>
@@ -714,7 +714,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
             />
           </div>
 
-          {!validRange ? <p className="field-error" style={{ color: "#ef4444", fontSize: "10px" }}>O trecho precisa ter entre 5 e 180 segundos.</p> : null}
+          {!validRange ? <p className="field-error" style={{ color: "var(--danger)", fontSize: "10px" }}>O trecho precisa ter entre 5 e 180 segundos.</p> : null}
           <button className="button button-primary button-full" type="button" disabled={!validRange || Boolean(busy)} onClick={() => void exportClip()} style={{ marginTop: "10px" }}>
             {busy === "export" ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
             Salvar e renderizar
