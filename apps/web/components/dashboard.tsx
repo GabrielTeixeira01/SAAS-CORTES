@@ -1471,15 +1471,14 @@ export function Dashboard() {
           <span className="brand">
             <span className="brand-mark brand-logo-crop">
               <Image
-                src="/clipsforge-logo-gold.png"
+                src="/clipforge-symbol.png"
                 alt=""
                 width={256}
                 height={256}
                 priority
               />
             </span>
-            <span>ClipForge</span>
-            <small>AI</small>
+            <span>ClipForge AI</span>
           </span>
           <span />
           <AccountControl />
@@ -1504,7 +1503,7 @@ export function Dashboard() {
         >
           <span className="logo-mark brand-logo-crop">
             <Image
-              src="/clipsforge-logo-gold.png"
+              src="/clipforge-symbol.png"
               alt="Logo ClipForge"
               width={256}
               height={256}
@@ -1512,8 +1511,7 @@ export function Dashboard() {
             />
           </span>
           <span className="sidebar-brand-copy">
-            <strong>ClipForge</strong>
-            <small>AI VIDEO STUDIO</small>
+            <strong>ClipForge AI</strong>
           </span>
         </button>
         <div className="side-bottom">
@@ -2041,6 +2039,7 @@ export function Dashboard() {
             id="top"
           >
             <section className="hero-copy landing-hero home-only">
+
               <span className="landing-hero-eyebrow">
                 FERRAMENTA DE RECORTE DE VÍDEO COM IA
               </span>
@@ -2535,7 +2534,7 @@ export function Dashboard() {
           >
             <span className="brand-mark brand-logo-crop">
               <Image
-                src="/clipsforge-logo-gold.png"
+                src="/clipforge-symbol.png"
                 alt=""
                 width={256}
                 height={256}

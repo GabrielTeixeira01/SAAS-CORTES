@@ -13,8 +13,8 @@ export const metadata: Metadata = {
   description:
     "Encontre os melhores momentos de vídeos longos e exporte clipes verticais com legendas sincronizadas.",
   icons: {
-    icon: "/favicon.svg",
-    apple: "/favicon.svg",
+    icon: "/clipforge-symbol.png",
+    apple: "/clipforge-symbol.png",
   },
 };
 

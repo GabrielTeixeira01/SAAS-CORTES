@@ -304,7 +304,7 @@ function AuthTransitionOverlay({ animation }: { animation: AuthAnimation }) {
       <div className={`auth-transition-card is-${animation.type}`}>
         <div className="auth-transition-brand">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/clipsforge-logo-gold.png" alt="" />
+          <img src="/clipforge-symbol.png" alt="" />
           <span>ClipForge AI</span>
         </div>
 
@@ -314,7 +314,7 @@ function AuthTransitionOverlay({ animation }: { animation: AuthAnimation }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               className="auth-transition-main-logo"
-              src="/clipsforge-logo-gold.png"
+              src="/clipforge-symbol.png"
               alt=""
             />
           </div>
