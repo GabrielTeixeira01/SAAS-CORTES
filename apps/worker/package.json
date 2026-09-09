@@ -17,11 +17,11 @@
     "@clipforge/shared": "*",
     "@clipforge/storage": "*",
     "@clipforge/video": "*",
-    "bullmq": "^5.56.7",
-    "ipaddr.js": "^2.4.0",
-    "nodemailer": "^9.0.5",
-    "pino": "^9.7.0",
-    "zod": "^3.25.76"
+    "bullmq": "^6.3.4",
+    "ipaddr.js": "^2.5.0",
+    "nodemailer": "^10.0.0",
+    "pino": "^10.3.1",
+    "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.16.5",
