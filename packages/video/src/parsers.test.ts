@@ -113,8 +113,8 @@ describe("viral analysis prompt", () => {
     expect(prompt).toContain("Select exactly 12 non-overlapping, self-contained excerpts");
     expect(prompt).toContain("Hook strength and immediacy: 0-25");
     expect(prompt).toContain("target duration of 35-60 seconds");
-    expect(prompt).toContain("shortlist at least 24 candidate moments");
-    expect(prompt).toContain("correct any violation silently");
+    expect(prompt).toContain("A compelling interviewer question is a valid opening");
+    expect(prompt).toContain("Preserve negations, conditions, attribution, and qualifications");
     expect(prompt).toContain("only from timestamp boundaries explicitly supplied");
     expect(prompt).toContain("Return exactly 12 moments ordered by score descending");
   });
@@ -136,4 +136,19 @@ describe("viral analysis prompt", () => {
       }),
     ).toThrow();
   });
+});
+
+it("rejects even small overlaps between otherwise valid clips", () => {
+  const moments = [0, 44].map((start) => ({
+    start_timestamp: start, end_timestamp: start + 45,
+    score: 80, title: "Exemplo", hook: "Uma ideia",
+    justification: "Uma ideia com uma conclusao completa.",
+  }));
+  expect(() => parseViralAnalysis(JSON.stringify({ moments }), {
+    videoDurationSeconds: 100, minimumMoments: 2, maximumMoments: 2,
+  })).toThrow("overlap");
+  moments[1]!.start_timestamp = 45;
+  expect(parseViralAnalysis(JSON.stringify({ moments }), {
+    videoDurationSeconds: 100, minimumMoments: 2, maximumMoments: 2,
+  })).toHaveLength(2);
 });

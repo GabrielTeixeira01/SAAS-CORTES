@@ -35,6 +35,7 @@ interface ChatConfig {
 export interface StructuredOutput {
   name: string;
   schema: Record<string, unknown>;
+  maxCompletionTokens?: number;
 }
 
 export interface OllamaClientDependencies {
@@ -47,13 +48,22 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
-function retryAfterMilliseconds(response: Response): number | null {
+function retryAfterMilliseconds(response: Response, message?: string): number | null {
   const header = response.headers.get("retry-after");
-  if (!header) return null;
-  const seconds = Number(header);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
-  const date = Date.parse(header);
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1_000) + 250;
+    const date = Date.parse(header);
+    if (Number.isFinite(date)) return Math.max(0, date - Date.now()) + 250;
+  }
+
+  const reset = response.headers.get("x-ratelimit-reset-tokens");
+  const waitText = reset ?? message?.match(/try again in\s+([\d.]+\s*(?:ms|s))/i)?.[1];
+  const waitMatch = waitText?.trim().match(/^([\d.]+)\s*(ms|s)$/i);
+  if (!waitMatch) return null;
+  const value = Number(waitMatch[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  return Math.ceil(value * (waitMatch[2]!.toLowerCase() === "s" ? 1_000 : 1)) + 250;
 }
 
 async function responseError(response: Response): Promise<string> {
@@ -173,10 +183,12 @@ export class OllamaChatClient {
     structuredOutput?: StructuredOutput,
   ): Promise<string> {
     let lastError: unknown;
+    let recoveringJson = false;
+    let maximumAttempts = this.config.maxRetries + 1;
     const providerName = endpoint.provider === "groq" ? "Groq" : "Ollama";
     const errorPrefix = endpoint.provider.toUpperCase();
 
-    for (let attempt = 0; attempt <= this.config.maxRetries; attempt += 1) {
+    for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(),
@@ -201,14 +213,19 @@ export class OllamaChatClient {
                 ? {
                     model: endpoint.model,
                     messages: [
-                      { role: "system", content: systemMessage },
+                      { role: "system", content: recoveringJson
+                        ? `${systemMessage}\nThe previous generation failed JSON validation. Return a single complete JSON object, no Markdown or commentary. Escape quotes inside strings.${structuredOutput ? ` Match this JSON schema exactly: ${JSON.stringify(structuredOutput.schema)}` : ""}`
+                        : systemMessage },
                       { role: "user", content: prompt },
                     ],
                     stream: false,
                     temperature: 0.15,
                     reasoning_effort: "low",
                     reasoning_format: "hidden",
-                    response_format: structuredOutput
+                    ...(structuredOutput?.maxCompletionTokens
+                      ? { max_completion_tokens: structuredOutput.maxCompletionTokens }
+                      : {}),
+                    response_format: structuredOutput && !recoveringJson
                       ? {
                           type: "json_schema",
                           json_schema: {
@@ -222,7 +239,9 @@ export class OllamaChatClient {
                 : {
                     model: endpoint.model,
                     messages: [
-                      { role: "system", content: systemMessage },
+                      { role: "system", content: recoveringJson
+                        ? `${systemMessage}\nThe previous generation failed JSON validation. Return a single complete JSON object, no Markdown or commentary. Escape quotes inside strings.${structuredOutput ? ` Match this JSON schema exactly: ${JSON.stringify(structuredOutput.schema)}` : ""}`
+                        : systemMessage },
                       { role: "user", content: prompt },
                     ],
                     stream: false,
@@ -235,7 +254,15 @@ export class OllamaChatClient {
 
         if (!response.ok) {
           const message = await responseError(response);
-          retryAfter = retryAfterMilliseconds(response);
+          // One bounded recovery for generation failures, not for arbitrary 400s.
+          // Consumers still validate the complete application contract.
+          if (endpoint.provider === "groq" && response.status === 400 &&
+              !recoveringJson && /failed to generate json/i.test(message)) {
+            recoveringJson = true;
+            maximumAttempts += 1;
+            continue;
+          }
+          retryAfter = retryAfterMilliseconds(response, message);
           if (!isRetryableStatus(response.status)) {
             throw new PipelineError(
               `${errorPrefix}_REQUEST_REJECTED`,
@@ -260,7 +287,7 @@ export class OllamaChatClient {
         clearTimeout(timeout);
       }
 
-      if (attempt < this.config.maxRetries) {
+      if (attempt + 1 < maximumAttempts) {
         const exponentialDelay = Math.min(30_000, 1_000 * 2 ** attempt);
         const jitter = Math.round(exponentialDelay * 0.2 * this.random());
         await this.sleep(

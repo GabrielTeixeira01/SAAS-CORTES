@@ -13647,10 +13647,13 @@ select:focus-visible {
   color: var(--accent);
 }
 
-.processing-video-loader-dots span,
+.processing-video-loader-dots i {
+  background-color: var(--accent);
+}
+
 .processing-percentage {
   color: var(--accent);
-  background-color: var(--accent);
+  background: transparent;
 }
 
 .stage {

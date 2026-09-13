@@ -90,7 +90,7 @@ describe("Ollama moment detection", () => {
       }),
     ).resolves.toHaveLength(5);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(sleep).toHaveBeenCalledWith(0);
+    expect(sleep).toHaveBeenCalledWith(250);
   });
 
   it("does not retry authentication failures", async () => {
@@ -160,6 +160,7 @@ describe("Groq moment detection", () => {
       model: "openai/gpt-oss-20b",
       reasoning_effort: "low",
       reasoning_format: "hidden",
+      max_completion_tokens: 1300,
       response_format: {
         type: "json_schema",
         json_schema: {
@@ -205,5 +206,49 @@ describe("Groq moment detection", () => {
       "https://api.groq.com/openai/v1/chat/completions",
       "https://ollama.com/api/chat",
     ]);
+  });
+});
+
+describe("speech boundary precision", () => {
+  async function select(words: TimedTranscript["words"], selected = moments) {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      message: { content: JSON.stringify({ moments: selected }) },
+    }));
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+    const result = await service.selectViralMoments({
+      transcript: { ...transcript, words }, durationSeconds: 500, count: 5,
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    return result;
+  }
+
+  it("does not shorten the selected payoff to a previous sentence", async () => {
+    const result = await select([{ word: "Antes.", start: 43, end: 44.5 }]);
+    expect(result[0]!.endTimestamp).toBe(45);
+  });
+
+  it("extends to the following sentence ending when it fits", async () => {
+    const result = await select([{ word: "Conclusao.", start: 45, end: 46 }]);
+    expect(result[0]!.endTimestamp).toBe(46);
+  });
+
+  it("does not extend into the next selected clip", async () => {
+    const selected = moments.map((moment, index) => index === 1
+      ? { ...moment, start_timestamp: 45, end_timestamp: 90 } : moment);
+    const result = await select([{ word: "Conclusao.", start: 45, end: 46 }], selected);
+    expect(result[0]!.endTimestamp).toBe(45);
+  });
+
+  it("does not move the opening to an unrelated nearby word", async () => {
+    const result = await select([{ word: "Outra", start: 0.8, end: 1 }]);
+    expect(result[0]!.startTimestamp).toBe(0);
+  });
+
+  it("aligns the opening with the literal hook", async () => {
+    const result = await select([
+      { word: "Gancho", start: 0.2, end: 0.5 },
+      { word: "1", start: 0.6, end: 0.8 },
+    ]);
+    expect(result[0]!.startTimestamp).toBe(0.2);
   });
 });
