@@ -40,7 +40,10 @@ export async function buildApp(): Promise<FastifyInstance> {
         "req.headers['stripe-signature']",
       ],
     },
-    trustProxy: env.TRUST_PROXY_HOPS > 0 ? env.TRUST_PROXY_HOPS : false,
+    trustProxy:
+      env.TRUST_PROXY_HOPS > 0
+        ? (_address: string, hop: number) => hop < env.TRUST_PROXY_HOPS
+        : false,
     bodyLimit: 1_048_576,
     requestIdHeader: "x-request-id",
   });

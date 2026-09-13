@@ -1530,6 +1530,15 @@ export function Dashboard() {
           </button>
           <button
             type="button"
+            className={activeTab === "create" ? "active" : ""}
+            onClick={startNewProject}
+            title="Gerar vídeos"
+          >
+            <Plus size={20} />
+            <span>Gerar vídeos</span>
+          </button>
+          <button
+            type="button"
             className={activeTab === "projects" ? "active" : ""}
             onClick={openProjects}
             title="Meus Projetos"

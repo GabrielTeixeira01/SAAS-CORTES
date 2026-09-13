@@ -58,3 +58,8 @@ Configure também uma regra de lifecycle no R2 para remover uploads sem conclus�
 ## Fase 2: GPU sob demanda
 
 Quando o volume justificar, publique um job pequeno de transcrição em Modal/RunPod/Replicate, envie o source por URL GET assinada e receba apenas o JSON. A credencial R2 não deve ir ao container efêmero. O reframe inteligente pode ser outro estágio GPU/CPU que devolve somente a trilha suavizada; o render final continua no worker FFmpeg.
+## Railway Infrastructure as Code
+
+A configuração versionada está em `.railway/railway.ts` e usa o Railway IaC atual. Ela provisiona web, API, worker, PostgreSQL e Redis, usa os Dockerfiles do monorepo e executa as migrações como pre-deploy da API. Consulte `.railway/README.md` para cadastrar variáveis compartilhadas, gerar domínios e aplicar o plano.
+
+Não adicione `railway.toml` ou `railway.json`: o formato Config as Code foi descontinuado pelo Railway e deixa de ser lido em 1º de dezembro de 2026.

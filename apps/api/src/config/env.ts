@@ -274,7 +274,11 @@ export const envSchema = z
             "DATABASE_URL must include database credentials",
           );
         }
+        const railwayPrivateDatabase = databaseUrl.hostname.endsWith(
+          ".railway.internal",
+        );
         if (
+          !railwayPrivateDatabase &&
           !["require", "verify-ca", "verify-full"].includes(
             databaseUrl.searchParams.get("sslmode") ?? "",
           )
@@ -288,10 +292,16 @@ export const envSchema = z
     if (env.REDIS_URL) {
       try {
         const redisUrl = new URL(env.REDIS_URL);
-        if (redisUrl.protocol !== "rediss:") {
+        const railwayPrivateRedis = redisUrl.hostname.endsWith(
+          ".railway.internal",
+        );
+        if (
+          redisUrl.protocol !== "rediss:" &&
+          !(railwayPrivateRedis && redisUrl.protocol === "redis:")
+        ) {
           issue(
             "REDIS_URL",
-            "REDIS_URL must use TLS (rediss://) in production",
+            "REDIS_URL must use TLS unless it targets Railway's private network",
           );
         }
         if (["localhost", "127.0.0.1", "::1"].includes(redisUrl.hostname)) {

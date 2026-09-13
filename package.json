@@ -28,6 +28,8 @@
     "lint": "npm run lint --workspaces --if-present",
     "stripe:setup": "node --env-file-if-exists=.env scripts/setup-stripe.mjs",
     "stripe:setup:test": "node --test scripts/setup-stripe.test.mjs",
+    "railway:check": "tsc -p .railway/tsconfig.json",
+    "railway:plan": "railway config plan",
     "db:generate": "npm run db:generate -w @clipforge/database",
     "db:migrate": "npm run db:migrate -w @clipforge/database",
     "db:deploy": "npm run db:deploy -w @clipforge/database",
@@ -37,12 +39,8 @@
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
-    "next": "16.3.2",
+    "next": "16.3.5",
+    "railway": "^3.11.0",
     "typescript": "^5.8.3"
-  },
-  "overrides": {
-    "next@16.3.2": {
-      "sharp": "0.35.3"
-    }
   }
 }

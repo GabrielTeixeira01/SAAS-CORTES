@@ -30,6 +30,17 @@ describe("production environment validation", () => {
     assert.equal(envSchema.safeParse(validProductionEnvironment).success, true);
   });
 
+  it("accepts authenticated Railway private database and Redis URLs", () => {
+    const result = envSchema.safeParse({
+      ...validProductionEnvironment,
+      DATABASE_URL:
+        "postgresql://postgres:secret@postgres.railway.internal:5432/railway",
+      REDIS_URL:
+        "redis://default:secret@redis.railway.internal:6379",
+    });
+    assert.equal(result.success, true);
+  });
+
   it("rejects missing infrastructure and billing configuration", () => {
     const result = envSchema.safeParse({
       NODE_ENV: "production",
