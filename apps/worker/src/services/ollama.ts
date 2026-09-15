@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { setTimeout as delay } from "node:timers/promises";
 import type { WorkerEnv } from "../env.js";
 import { PipelineError } from "../errors.js";
 
@@ -112,7 +113,7 @@ function endpointFromEnv(env: WorkerEnv, provider: Provider): ChatEndpoint {
 export class OllamaChatClient {
   private readonly config: ChatConfig;
   private readonly fetchImplementation: typeof fetch;
-  private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
   private readonly random: () => number;
 
   constructor(env: WorkerEnv, dependencies: OllamaClientDependencies = {}) {
@@ -135,8 +136,7 @@ export class OllamaChatClient {
     this.fetchImplementation = dependencies.fetch ?? fetch;
     this.sleep =
       dependencies.sleep ??
-      ((milliseconds) =>
-        new Promise((resolve) => setTimeout(resolve, milliseconds)));
+      ((milliseconds, signal) => delay(milliseconds, undefined, { signal }));
     this.random = dependencies.random ?? Math.random;
   }
 
@@ -144,6 +144,7 @@ export class OllamaChatClient {
     prompt: string,
     systemMessage: string,
     structuredOutput?: StructuredOutput,
+    signal?: AbortSignal,
   ): Promise<string> {
     try {
       return await this.request(
@@ -151,8 +152,10 @@ export class OllamaChatClient {
         prompt,
         systemMessage,
         structuredOutput,
+        signal,
       );
     } catch (primaryError) {
+      signal?.throwIfAborted();
       if (!this.config.fallback) throw primaryError;
       try {
         return await this.request(
@@ -160,8 +163,10 @@ export class OllamaChatClient {
           prompt,
           systemMessage,
           structuredOutput,
+          signal,
         );
       } catch (fallbackError) {
+        signal?.throwIfAborted();
         const primaryName =
           this.config.primary.provider === "groq" ? "Groq" : "Ollama";
         const fallbackName =
@@ -181,6 +186,7 @@ export class OllamaChatClient {
     prompt: string,
     systemMessage: string,
     structuredOutput?: StructuredOutput,
+    signal?: AbortSignal,
   ): Promise<string> {
     let lastError: unknown;
     let recoveringJson = false;
@@ -189,6 +195,7 @@ export class OllamaChatClient {
     const errorPrefix = endpoint.provider.toUpperCase();
 
     for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
+      signal?.throwIfAborted();
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(),
@@ -248,7 +255,7 @@ export class OllamaChatClient {
                     options: { temperature: 0.15 },
                   },
             ),
-            signal: controller.signal,
+            signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
           },
         );
 
@@ -281,6 +288,7 @@ export class OllamaChatClient {
           return parsed.message.content;
         }
       } catch (error) {
+        signal?.throwIfAborted();
         if (error instanceof PipelineError && !error.retryable) throw error;
         lastError = error;
       } finally {
@@ -290,9 +298,8 @@ export class OllamaChatClient {
       if (attempt + 1 < maximumAttempts) {
         const exponentialDelay = Math.min(30_000, 1_000 * 2 ** attempt);
         const jitter = Math.round(exponentialDelay * 0.2 * this.random());
-        await this.sleep(
-          Math.min(60_000, retryAfter ?? exponentialDelay + jitter),
-        );
+        const milliseconds = Math.min(60_000, retryAfter ?? exponentialDelay + jitter);
+        await (signal ? this.sleep(milliseconds, signal) : this.sleep(milliseconds));
       }
     }
 

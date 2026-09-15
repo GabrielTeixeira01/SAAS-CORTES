@@ -29,6 +29,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { LoadMoreButton } from "./load-more-button";
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -286,6 +287,9 @@ export function Dashboard() {
   const [video, setVideo] = useState<Video>();
   const [job, setJob] = useState<ProcessingJob>();
   const [clips, setClips] = useState<Clip[]>([]);
+  const [clipsNextCursor, setClipsNextCursor] = useState<string | null>(null);
+  const [loadingMoreClips, setLoadingMoreClips] = useState(false);
+  const [clipStatusFilter, setClipStatusFilter] = useState("");
   const [editingClipId, setEditingClipId] = useState<string>();
   const [sourceUrl, setSourceUrl] = useState<string>();
   const [durationMs, setDurationMs] = useState(0);
@@ -302,6 +306,8 @@ export function Dashboard() {
 
   // Projects Library State
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
+  const [projectsNextCursor, setProjectsNextCursor] = useState<string | null>(null);
+  const [loadingMoreProjects, setLoadingMoreProjects] = useState(false);
   const [projectsLoadError, setProjectsLoadError] = useState<string>();
   const [activeJobs, setActiveJobs] = useState<ProcessingJob[]>([]);
   const [deletingProjectIds, setDeletingProjectIds] = useState<Set<string>>(
@@ -323,11 +329,7 @@ export function Dashboard() {
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [savingProjectName, setSavingProjectName] = useState(false);
 
-  const filteredProjects = useMemo(() => {
-    if (!searchQuery.trim()) return savedProjects;
-    const term = searchQuery.toLowerCase();
-    return savedProjects.filter((p) => p.name.toLowerCase().includes(term));
-  }, [savedProjects, searchQuery]);
+  const filteredProjects = savedProjects;
   const activeJobsByProject = useMemo(
     () =>
       new Map(
@@ -530,19 +532,44 @@ export function Dashboard() {
 
   const refreshClips = useCallback(async () => {
     if (!project) return;
-    setClips(await api.listClips(project.id));
-  }, [api, project]);
+    const page = await api.listClips(project.id, {
+      status: clipStatusFilter || undefined,
+    });
+    setClips(page.items);
+    setClipsNextCursor(page.nextCursor);
+  }, [api, clipStatusFilter, project]);
+
+  const loadMoreClips = useCallback(async () => {
+    if (!project || !clipsNextCursor || loadingMoreClips) return;
+    setLoadingMoreClips(true);
+    try {
+      const page = await api.listClips(project.id, {
+        cursor: clipsNextCursor,
+        status: clipStatusFilter || undefined,
+      });
+      setClips((current) => [...current, ...page.items.filter((item) => !current.some((known) => known.id === item.id))]);
+      setClipsNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMoreClips(false);
+    }
+  }, [api, clipStatusFilter, clipsNextCursor, loadingMoreClips, project]);
+
+  useEffect(() => {
+    if (!project) return;
+    void refreshClips();
+  }, [refreshClips]);
 
   const loadProjectsLibrary = useCallback(async () => {
     if (!auth.authenticated) return;
     setLoadingProjects(true);
     setProjectsLoadError(undefined);
     try {
-      const [list, jobs] = await Promise.all([
-        api.listProjects(),
+      const [page, jobs] = await Promise.all([
+        api.listProjects({ search: searchQuery }),
         api.listActiveJobs().catch(() => []),
       ]);
-      setSavedProjects(list);
+      setSavedProjects(page.items);
+      setProjectsNextCursor(page.nextCursor);
       setActiveJobs(jobs);
     } catch (loadError) {
       setProjectsLoadError(
@@ -553,11 +580,23 @@ export function Dashboard() {
     } finally {
       setLoadingProjects(false);
     }
-  }, [api, auth.authenticated]);
+  }, [api, auth.authenticated, searchQuery]);
+
+  const loadMoreProjects = useCallback(async () => {
+    if (!projectsNextCursor || loadingMoreProjects) return;
+    setLoadingMoreProjects(true);
+    try {
+      const page = await api.listProjects({ cursor: projectsNextCursor, search: searchQuery });
+      setSavedProjects((current) => [...current, ...page.items.filter((item) => !current.some((known) => known.id === item.id))]);
+      setProjectsNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMoreProjects(false);
+    }
+  }, [api, loadingMoreProjects, projectsNextCursor, searchQuery]);
 
   useEffect(() => {
     if (!auth.authenticated) return;
-    const timeout = window.setTimeout(() => void loadProjectsLibrary(), 0);
+    const timeout = window.setTimeout(() => void loadProjectsLibrary(), 300);
     return () => window.clearTimeout(timeout);
   }, [activeTab, auth.authenticated, loadProjectsLibrary]);
 
@@ -789,9 +828,10 @@ export function Dashboard() {
     let active = true;
     void api
       .listClips(project.id)
-      .then((nextClips) => {
+      .then((page) => {
         if (!active) return;
-        setClips(nextClips);
+        setClips(page.items);
+        setClipsNextCursor(page.nextCursor);
       })
       .catch((loadError) => {
         if (active)
@@ -1093,7 +1133,7 @@ export function Dashboard() {
     setBusy(true);
     setError(undefined);
     try {
-      const [detail, nextClips, projectJobs] = await Promise.all([
+      const [detail, clipsPage, projectJobs] = await Promise.all([
         api.getProject(savedProj.id),
         api.listClips(savedProj.id),
         api.listProjectJobs(savedProj.id),
@@ -1106,7 +1146,8 @@ export function Dashboard() {
       setProject(detail.project);
       const loadedVideo = detail.videos[0];
       setVideo(loadedVideo);
-      setClips(nextClips);
+      setClips(clipsPage.items);
+      setClipsNextCursor(clipsPage.nextCursor);
       setEditingClipId(undefined);
       const latestJob = projectJobs[0];
       if (loadedVideo && latestJob && isJobComplete(latestJob.status)) {
@@ -2039,6 +2080,13 @@ export function Dashboard() {
                     </article>
                   );
                 })}
+                {projectsNextCursor ? (
+                  <LoadMoreButton
+                    loading={loadingMoreProjects}
+                    label="Carregar mais projetos"
+                    onClick={() => void loadMoreProjects()}
+                  />
+                ) : null}
               </div>
             )}
           </section>
@@ -2504,9 +2552,19 @@ export function Dashboard() {
                   </span>
                   <h2>Clipes prontos para publicar</h2>
                 </div>
-                <span className="muted-copy">
-                  Ordenados por potencial viral
-                </span>
+                <label className="muted-copy">
+                  Status{" "}
+                  <select
+                    value={clipStatusFilter}
+                    onChange={(event) => setClipStatusFilter(event.target.value)}
+                  >
+                    <option value="">Todos</option>
+                    <option value="READY">Prontos</option>
+                    <option value="RENDERING">Renderizando</option>
+                    <option value="FAILED">Com falha</option>
+                    <option value="SUGGESTED">Sugeridos</option>
+                  </select>
+                </label>
               </div>
               <div
                 className={`clip-grid ${editingClipId ? "clip-grid-single-editor" : ""}`}
@@ -2528,6 +2586,13 @@ export function Dashboard() {
                   />
                 ))}
               </div>
+              {clipsNextCursor && !editingClipId ? (
+                <LoadMoreButton
+                  loading={loadingMoreClips}
+                  label="Carregar mais clipes"
+                  onClick={() => void loadMoreClips()}
+                />
+              ) : null}
             </section>
           </div>
         )}

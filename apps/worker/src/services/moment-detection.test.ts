@@ -34,6 +34,25 @@ function testEnv() {
 }
 
 describe("Ollama moment detection", () => {
+  it("analyzes long videos in bounded windows and ranks candidates globally", async () => {
+    const segments = Array.from({ length: 180 }, (_, i) => ({ start: i * 10, end: (i + 1) * 10, text: `Speech ${i}.` }));
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, request) => {
+      const body = JSON.parse(String(request?.body));
+      const prompt = body.messages[1].content as string;
+      const time = /<transcript>\s*\[(\d+):(\d+):([\d.]+)/.exec(prompt);
+      const start = Number(time?.[1]) * 3600 + Number(time?.[2]) * 60 + Number(time?.[3]);
+      const count = Number(/Select exactly (\d+)/.exec(prompt)?.[1]);
+      return Response.json({ message: { content: JSON.stringify({ moments: Array.from({ length: count }, (_, i) => ({
+        start_timestamp: start + i * 45, end_timestamp: start + (i + 1) * 45,
+        score: 90 - i, title: "Candidate", hook: "Speech", justification: "Complete standalone idea.",
+      })) }) } });
+    });
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+    const result = await service.selectViralMoments({ transcript: { text: "", words: [], segments }, durationSeconds: 1800, count: 5 });
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(result).toHaveLength(5);
+    expect(result.some((moment) => moment.startTimestamp >= 810)).toBe(true);
+  });
   it("sends the existing prompt and parses the expected moments contract", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

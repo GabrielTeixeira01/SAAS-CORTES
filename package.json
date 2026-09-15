@@ -12,6 +12,8 @@
     "packages/*"
   ],
   "scripts": {
+    "benchmark:video": "node --env-file-if-exists=.env --import tsx scripts/benchmark-video.mts",
+    "smoke:e2e": "node --env-file-if-exists=.env --import tsx scripts/smoke-e2e.mts",
     "postinstall": "npm run db:generate",
     "prepare:dev": "npm run db:generate && npm run build:packages",
     "services:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-native-services.ps1",

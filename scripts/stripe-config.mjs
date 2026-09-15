@@ -2,19 +2,19 @@ export const STRIPE_CATALOG = [
   {
     slug: "STARTER",
     name: "ClipForge Iniciante",
-    description: "1.200 créditos por mês para criação e edição de clipes.",
+    description: "120 créditos por mês para criação e edição de clipes.",
     prices: {
-      MONTHLY: { amount: 4_800, interval: "month", nickname: "Iniciante mensal" },
-      ANNUAL: { amount: 46_080, interval: "year", nickname: "Iniciante anual" },
+      MONTHLY: { amount: 5_900, interval: "month", nickname: "Iniciante mensal" },
+      ANNUAL: { amount: 56_640, interval: "year", nickname: "Iniciante anual" },
     },
   },
   {
     slug: "PRO",
     name: "ClipForge Pró",
-    description: "2.700 créditos por mês para operações com maior volume.",
+    description: "360 créditos por mês para operações com maior volume.",
     prices: {
-      MONTHLY: { amount: 9_700, interval: "month", nickname: "Pró mensal" },
-      ANNUAL: { amount: 93_120, interval: "year", nickname: "Pró anual" },
+      MONTHLY: { amount: 11_900, interval: "month", nickname: "Pró mensal" },
+      ANNUAL: { amount: 114_240, interval: "year", nickname: "Pró anual" },
     },
   },
 ];

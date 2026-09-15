@@ -6,6 +6,7 @@ import {
   captionSelectionSchema,
 } from "./captions.js";
 import { videoEffectsSchema } from "./effects.js";
+import { reframeSchema } from "./reframe.js";
 
 export const entityIdSchema = z.string().uuid();
 
@@ -124,6 +125,7 @@ export const adjustClipSchema = z
     backgroundMusic: backgroundMusicSchema.nullable().optional(),
     captions: captionSelectionSchema.optional(),
     effects: videoEffectsSchema.optional(),
+    reframe: reframeSchema.optional(),
   })
   .refine((value) => Object.keys(value).length > 0, "At least one field is required")
   .refine(

@@ -9,6 +9,13 @@ import {
 } from "./ffmpeg.js";
 
 describe("resolveVerticalOutputDimensions", () => {
+  it("positions a manual crop and interpolates tracking points", () => {
+    expect(resolveRenderFilter(1080, 1920, [{ time: 0, x: 1, y: 0 }])).toContain("x='(iw-ow)*(1.0000)'");
+    const tracked = resolveRenderFilter(1080, 1920, [{ time: 0, x: 0, y: 0.5 }, { time: 4, x: 1, y: 0.5 }]);
+    expect(tracked).toContain("if(lt(t,4.000)");
+    expect(tracked).toContain("clip((t-0.000)/4.000,0,1)");
+    expect(() => resolveRenderFilter(1080, 1920, [{ time: 0, x: NaN, y: 0.5 }])).toThrow("Invalid crop point");
+  });
   it("keeps a valid Shorts canvas", () => {
     expect(resolveVerticalOutputDimensions(1080, 1920)).toEqual({ width: 1080, height: 1920 });
     expect(resolveVerticalOutputDimensions(720, 1280)).toEqual({ width: 720, height: 1280 });

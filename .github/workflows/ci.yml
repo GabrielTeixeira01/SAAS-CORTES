@@ -40,6 +40,7 @@ jobs:
       OLLAMA_API_KEY: ci-test-key
       EMAIL_NOTIFICATIONS_ENABLED: "false"
       RUN_CREDIT_INTEGRATION_TESTS: "1"
+      RUN_FFMPEG_INTEGRATION_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,6 +48,7 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm run db:deploy
       - run: npm run db:validate
       - run: npm run lint

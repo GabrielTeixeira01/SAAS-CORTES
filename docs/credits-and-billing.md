@@ -8,9 +8,9 @@ O backend cobra `ceil(segundos selecionados / 60)`. O intervalo é validado cont
 
 | Plano | Mensal | Anual | Créditos por mês |
 | --- | ---: | ---: | ---: |
-| Grátis | R$ 0,00 | — | 54, uma única vez no cadastro |
-| Iniciante | R$ 48,00 | R$ 460,80 | 1.200 |
-| Pró | R$ 97,00 | R$ 931,20 | 2.700 |
+| Grátis | R$ 0,00 | — | 30, uma única vez no cadastro |
+| Iniciante | R$ 59,00 | R$ 566,40 | 120 |
+| Pró | R$ 119,00 | R$ 1.142,40 | 360 |
 
 Assinaturas mensais e anuais recebem a franquia todo mês. O saldo é substituído pela nova franquia, sem acumular créditos. No anual, essa renovação mensal é interna e não cria nova cobrança no Stripe.
 

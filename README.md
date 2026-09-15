@@ -9,7 +9,7 @@ MVP de um SaaS que transforma vídeos longos em clipes verticais 9:16. O usuári
 - fila BullMQ/Redis, retries e progresso persistido no PostgreSQL;
 - transcrição local com faster-whisper em chunks de áudio e timestamps por palavra;
 - análise estruturada dos momentos virais com Ollama Cloud, validação Zod e limites de 30–90 s;
-- crop central 9:16, encode H.264/AAC e legendas karaokê queimadas pelo FFmpeg/libass;
+- enquadramento central, manual ou com acompanhamento de rosto, encode H.264/AAC e legendas karaokê queimadas pelo FFmpeg/libass;
 - dashboard Next.js com upload, polling, player, timeline, edição dos clipes produzidos, nova renderização e download;
 - autenticação Clerk em produção e identidade local explícita em desenvolvimento;
 - planos Grátis, Iniciante e Pró, carteira atômica de créditos, Checkout/Portal Stripe e webhooks idempotentes;
@@ -43,6 +43,14 @@ Com PostgreSQL, Redis para Windows e MinIO instalados, inicialize todo o ambient
 ```powershell
 npm run start:local
 ```
+
+Com os serviços ativos, valide a jornada principal usando um vídeo curto:
+
+```powershell
+npm run smoke:e2e -- "C:\caminho\video.mp4"
+```
+
+O smoke test cria duas identidades de desenvolvimento, confirma o isolamento entre contas, envia o vídeo, aguarda o processamento e valida o download de um clipe.
 
 O comando permanece em execução enquanto a aplicação estiver ativa. Para executar cada etapa separadamente:
 
@@ -94,4 +102,4 @@ Os testes unitários cobrem créditos por duração/trecho, geração ASS, times
 
 ## Limites conscientes do MVP
 
-O reframe é central fixo; detecção de rosto e pessoa falando ficam para a fase 2. Também ficam fora desta versão templates elaborados, publicação em redes sociais e transcrição multilíngue. Links de plataformas dependem do suporte e dos termos de uso do `yt-dlp`; uma instalação pública deve informar o usuário sobre direitos autorais e limitar abuso.
+O acompanhamento de rosto usa detecção frontal e não identifica quem está falando; cenas complexas podem precisar de ajuste manual. Templates elaborados e publicação direta em redes sociais ficam para versões posteriores. Links de plataformas dependem do suporte e dos termos de uso do `yt-dlp`; uma instalação pública deve informar o usuário sobre direitos autorais e limitar abuso. Veja [medição de desempenho e limitações do rastreamento](docs/performance.md).

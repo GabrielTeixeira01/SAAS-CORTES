@@ -3,6 +3,7 @@ import { Redis } from "ioredis";
 import {
   VIDEO_PROCESSING_QUEUE,
   type ExportClipJobData,
+  type DeleteProjectJobData,
   type ProcessVideoJobData,
   type VideoJobName as VideoJobNameType,
 } from "@clipforge/shared";
@@ -10,6 +11,7 @@ import {
 export {
   VIDEO_PROCESSING_QUEUE,
   exportClipJobDataSchema,
+  deleteProjectJobDataSchema,
   jobProgressSchema,
   processVideoJobDataSchema,
   processingFailureSchema,
@@ -17,6 +19,7 @@ export {
 } from "@clipforge/shared";
 export type {
   ExportClipJobData,
+  DeleteProjectJobData,
   ExportClipJobResult,
   JobProgress,
   ProcessVideoJobData,
@@ -28,12 +31,13 @@ export type { VideoJobName as VideoJobNameType } from "@clipforge/shared";
 export const VideoJobNames = {
   PROCESS_VIDEO: "process-video",
   EXPORT_CLIP: "export-clip",
+  DELETE_PROJECT: "delete-project",
 } as const satisfies Record<string, VideoJobNameType>;
 
 // Singular alias keeps worker call sites terse (`VideoJobName.PROCESS_VIDEO`).
 export const VideoJobName = VideoJobNames;
 
-export type VideoQueueJobData = ProcessVideoJobData | ExportClipJobData;
+export type VideoQueueJobData = ProcessVideoJobData | ExportClipJobData | DeleteProjectJobData;
 
 let producerConnection: Redis | undefined;
 let videoQueue: Queue<VideoQueueJobData, unknown, VideoJobNameType> | undefined;
@@ -118,6 +122,18 @@ export async function enqueueExportClip(
     VideoJobNames.EXPORT_CLIP,
     data,
     durableJobOptions(data.jobId),
+  );
+}
+
+export async function enqueueDeleteProject(data: DeleteProjectJobData): Promise<void> {
+  await getVideoQueue().add(
+    VideoJobNames.DELETE_PROJECT,
+    data,
+    {
+      ...durableJobOptions(data.jobId),
+      attempts: 8,
+      backoff: { type: "exponential", delay: 10_000 },
+    },
   );
 }
 

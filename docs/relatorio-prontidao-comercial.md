@@ -32,7 +32,7 @@ No estado atual, o produto está adequado para desenvolvimento e testes locais, 
 - [ ] Alterar o aplicativo Google de **Testing** para **In production** quando o ambiente público estiver pronto.
 - [ ] Remover `DEV_USER_ID`, `DEV_USER_EMAIL` e `NEXT_PUBLIC_DEV_USER_ID` do ambiente publicado.
 - [ ] Testar criação de conta, login, logout, expiração de sessão e recuperação de acesso.
-- [ ] Confirmar que todo acesso a projetos, vídeos e clipes valida o proprietário do recurso.
+- [x] Confirmar por auditoria de código que o acesso a projetos, vídeos, clipes e jobs valida o proprietário do recurso. As rotas usam os helpers centralizados em `apps/api/src/lib/ownership.ts`; o teste de ponta a ponta com duas contas continua obrigatório no staging.
 
 ## E-mail transacional
 
@@ -45,7 +45,7 @@ No estado atual, o produto está adequado para desenvolvimento e testes locais, 
 
 ## Cobrança e modelo comercial
 
-- [ ] Definir preços, quantidade de créditos e limites de cada plano.
+- [x] Definir preços, quantidade de créditos e limites de cada plano.
 - [ ] Criar produtos e preços no Stripe em modo de teste.
 - [ ] Configurar Checkout, Billing Portal e cupons aplicáveis.
 - [ ] Configurar o webhook público em `/v1/billing/webhook`.
@@ -61,6 +61,7 @@ No estado atual, o produto está adequado para desenvolvimento e testes locais, 
 - [ ] Confirmar modelo, timeouts, retries e fallback em produção.
 - [ ] Preparar o worker com FFmpeg, ffprobe, yt-dlp, Python e faster-whisper.
 - [ ] Começar com `WORKER_CONCURRENCY=1` e medir CPU, memória, tempo e custo por minuto processado.
+- [x] Instrumentar tempo por etapa, custo estimado por minuto de fonte e eventos de download nos logs estruturados.
 - [ ] Testar vídeos curtos, longos, verticais, horizontais, sem áudio e com formatos inválidos.
 - [ ] Testar falhas parciais e retries sem cobrança duplicada de créditos.
 - [ ] Criar alertas para jobs stalled, fila acumulada, falhas da IA e disco temporário cheio.
@@ -71,6 +72,7 @@ No estado atual, o produto está adequado para desenvolvimento e testes locais, 
 - [ ] Usar URLs assinadas com validade curta.
 - [ ] Configurar lifecycle para uploads abandonados e arquivos expirados.
 - [ ] Confirmar a exclusão de objetos quando o usuário ou projeto for removido.
+- [x] Implementar limpeza idempotente de projetos pela fila, com oito tentativas automáticas.
 - [ ] Definir e divulgar `VIDEO_RETENTION_DAYS`.
 - [ ] Testar limites de upload, duração e armazenamento por usuário.
 - [ ] Habilitar backups automáticos do PostgreSQL e testar restauração.
@@ -99,13 +101,14 @@ No estado atual, o produto está adequado para desenvolvimento e testes locais, 
 
 ## Qualidade antes de cobrar
 
-- [ ] Corrigir o ambiente de testes que atualmente falha ao criar subprocessos com `spawn EPERM`.
-- [ ] Executar `npm run typecheck` com sucesso.
-- [ ] Executar `npm test` com sucesso.
-- [ ] Executar `npm run build` com sucesso.
-- [ ] Criar CI para executar essas verificações em cada alteração.
+- [x] Corrigir o ambiente de testes que anteriormente falhava ao criar subprocessos com `spawn EPERM`.
+- [x] Executar `npm run typecheck` com sucesso.
+- [x] Executar `npm test` com sucesso, incluindo render real com FFmpeg quando `RUN_FFMPEG_INTEGRATION_TESTS=1`.
+- [x] Executar `npm run build` com sucesso.
+- [x] Criar CI para executar lint, typecheck, testes, migrações, build de containers e auditoria de dependências em cada alteração.
 - [ ] Realizar testes em navegadores modernos, celular e desktop.
 - [ ] Fazer um teste completo com uma conta nova e um pagamento em modo de teste.
+- [x] Criar smoke test automatizado para projeto, upload, processamento, isolamento entre contas e download; a execução em staging e o pagamento Stripe continuam dependentes do ambiente externo.
 - [ ] Fazer um beta gratuito e controlado antes de habilitar cobranças reais.
 
 ## Sequência recomendada

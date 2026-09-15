@@ -302,7 +302,7 @@ export function BillingPanel({
               <article className={`billing-plan ${plan.plan === "PRO" ? "featured" : ""}`} key={plan.plan}>
                 {plan.plan === "PRO" ? <span className="plan-badge">Mais escolhido</span> : null}
                 <span className="plan-icon"><Icon size={19} /></span>
-                <div className="plan-title-row"><h3>{presentation.name}</h3><strong>{number.format(plan.monthlyCredits)} créditos/mês</strong></div>
+                <div className="plan-title-row"><h3>{presentation.name}</h3><strong>{number.format(plan.monthlyCredits)} {isFree ? "créditos iniciais" : "créditos/mês"}</strong></div>
                 <p>{presentation.description}</p>
                 <div className="billing-price">
                   <strong>{isFree ? "Grátis" : money.format(displayedPrice ?? 0)}</strong>

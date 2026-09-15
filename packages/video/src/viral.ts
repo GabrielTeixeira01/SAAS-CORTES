@@ -161,7 +161,7 @@ export interface ViralPromptOptions {
 }
 
 export function buildViralMomentsPrompt(options: ViralPromptOptions): string {
-  const count = Math.min(12, Math.max(5, Math.round(options.requestedMoments)));
+  const count = Math.min(12, Math.max(1, Math.round(options.requestedMoments)));
   return `You are a short-form video editor. Select exactly ${count} non-overlapping, self-contained excerpts. Prioritize faithful meaning, complete ideas, and precise speech boundaries before attention-grabbing wording.
 
 Selection:
@@ -185,7 +185,7 @@ Score honestly; do not inflate weak selections to fill the requested count.
 
 Hard constraints:
 - Each clip is one continuous source interval, 30-90 seconds long. No overlap, splicing, reordered dialogue, or invented content.
-- Transcript lines use [start --> end] in numeric seconds. Choose start_timestamp from a displayed line START and end_timestamp from a displayed line END, only from timestamp boundaries explicitly supplied. Do not estimate times inside a line.
+- Transcript lines use [HH:MM:SS.mmm --> HH:MM:SS.mmm]. Convert these absolute source times to numeric seconds in the output. Choose start_timestamp from a displayed line START and end_timestamp from a displayed line END, only from timestamp boundaries explicitly supplied. Do not estimate times inside a line or reset a window's timestamps to zero.
 - Boundaries satisfy 0 <= start_timestamp < end_timestamp <= ${options.videoDurationSeconds.toFixed(3)}.
 - Start at a complete thought and end after its payoff, never mid-sentence or before an essential qualification. If no eligible boundary exists, choose another candidate.
 - hook must quote the first consecutive spoken words at start_timestamp exactly, in the original language, at most 300 characters. Never substitute a stronger quote from later in the clip.

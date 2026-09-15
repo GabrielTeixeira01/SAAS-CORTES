@@ -3,19 +3,19 @@ export const PLAN_CATALOG = {
     name: "Grátis",
     monthlyPrice: 0,
     annualPrice: null,
-    monthlyCredits: 54,
+    monthlyCredits: 30,
   },
   STARTER: {
     name: "Iniciante",
-    monthlyPrice: 48,
-    annualPrice: 460.8,
-    monthlyCredits: 1_200,
+    monthlyPrice: 59,
+    annualPrice: 566.4,
+    monthlyCredits: 120,
   },
   PRO: {
     name: "Pró",
-    monthlyPrice: 97,
-    annualPrice: 931.2,
-    monthlyCredits: 2_700,
+    monthlyPrice: 119,
+    annualPrice: 1_142.4,
+    monthlyCredits: 360,
   },
 } as const;
 

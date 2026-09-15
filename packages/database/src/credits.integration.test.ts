@@ -72,7 +72,7 @@ afterAll(async () => {
 });
 
 integration("credit ledger integration", () => {
-  it("grants the 54 signup credits exactly once under concurrency", async () => {
+  it("grants the 30 signup credits exactly once under concurrency", async () => {
     const user = await createUser();
     await Promise.all(Array.from({ length: 6 }, () => ensureCreditWallet(user.id)));
     const [wallet, grants] = await Promise.all([
@@ -81,7 +81,7 @@ integration("credit ledger integration", () => {
         where: { userId: user.id, type: CreditTransactionType.FREE_SIGNUP },
       }),
     ]);
-    expect(wallet.balance).toBe(54);
+    expect(wallet.balance).toBe(30);
     expect(grants).toBe(1);
   });
 
@@ -95,7 +95,7 @@ integration("credit ledger integration", () => {
       videoId: video.id,
       credits: 1,
     })).rejects.toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
-    expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance).toBe(54);
+    expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance).toBe(30);
 
     await prisma.user.update({
       where: { id: user.id },
@@ -107,7 +107,7 @@ integration("credit ledger integration", () => {
       videoId: video.id,
       credits: 1,
     });
-    expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance).toBe(53);
+    expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance).toBe(29);
   });
 
   it("never allows concurrent processing debits to make the balance negative", async () => {
@@ -194,7 +194,7 @@ integration("credit ledger integration", () => {
     const grants = await prisma.creditTransaction.count({
       where: { subscriptionId: subscription.id, type: CreditTransactionType.SUBSCRIPTION_START },
     });
-    expect(wallet.balance).toBe(1_217);
+    expect(wallet.balance).toBe(137);
     expect(grants).toBe(1);
   });
 
@@ -222,7 +222,7 @@ integration("credit ledger integration", () => {
       prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } }),
       prisma.subscription.findUniqueOrThrow({ where: { id: subscription.id } }),
     ]);
-    expect(wallet.balance).toBe(2_700);
+    expect(wallet.balance).toBe(360);
     expect(renewed.nextCreditResetAt?.toISOString()).toBe("2026-03-01T00:00:00.000Z");
   });
 
@@ -263,7 +263,7 @@ integration("credit ledger integration", () => {
       idempotencyKey: `test:upgrade:${subscription.id}`,
     });
     expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance)
-      .toBe(2_700);
+      .toBe(360);
     await prisma.subscription.update({
       where: { id: subscription.id },
       data: { planId: starter.id, monthlyCreditLimit: starter.monthlyCredits },
@@ -275,7 +275,7 @@ integration("credit ledger integration", () => {
       idempotencyKey: `test:downgrade:${subscription.id}`,
     });
     expect((await prisma.creditWallet.findUniqueOrThrow({ where: { userId: user.id } })).balance)
-      .toBe(1_200);
+      .toBe(120);
   });
 
   it("keeps canceled-plan credits through the paid period and expires them afterward", async () => {

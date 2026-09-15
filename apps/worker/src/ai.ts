@@ -26,26 +26,32 @@ export class AiServices {
     targetLanguage: CaptionLanguage,
     onChunkComplete?: (completed: number, total: number) => Promise<void> | void,
     onProgress?: (progress: TranscriptionProgress) => Promise<void> | void,
+    signal?: AbortSignal,
   ): Promise<TimedTranscript> {
     const transcript = await this.transcription.transcribe(
       chunks,
       onChunkComplete,
       onProgress,
       targetLanguage,
+      signal,
     );
     if (targetLanguage === "en") return transcript;
     return await this.transcriptTranslation.translate(
       transcript,
       targetLanguage,
       async (ratio) => onProgress?.({ phase: "translating", ratio }),
+      signal,
     );
   }
 
   async selectViralMoments(input: {
+    signal?: AbortSignal;
     transcript: TimedTranscript;
     durationSeconds: number;
     count: number;
   }): Promise<ViralMoment[]> {
     return await this.momentDetection.selectViralMoments(input);
   }
+
+  close(): void { this.transcription.close(); }
 }

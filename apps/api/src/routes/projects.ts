@@ -7,7 +7,6 @@ import {
   prisma,
 } from "@clipforge/database";
 import {
-  AppError,
   createProjectSchema,
   paginationQuerySchema,
   projectParamsSchema,
@@ -16,8 +15,13 @@ import {
 import { parseWith, requireCurrentUser } from "../lib/http.js";
 import { findOwnedProject } from "../lib/ownership.js";
 import { presentProject, presentVideo } from "../lib/presenters.js";
-import { storage } from "@clipforge/storage";
+import { enqueueDeleteProject } from "@clipforge/queue";
 import { lockUserAdmission } from "../lib/admission.js";
+import { z } from "zod";
+
+const projectsQuerySchema = paginationQuerySchema.extend({
+  search: z.string().trim().max(120).optional(),
+});
 
 export const projectRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/", async (request, reply) => {
@@ -36,9 +40,15 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/", async (request) => {
     const user = requireCurrentUser(request);
-    const query = parseWith(paginationQuerySchema, request.query);
+    const query = parseWith(projectsQuerySchema, request.query);
     const projects = await prisma.project.findMany({
-      where: { userId: user.id, archivedAt: null },
+      where: {
+        userId: user.id,
+        archivedAt: null,
+        ...(query.search
+          ? { name: { contains: query.search, mode: "insensitive" } }
+          : {}),
+      },
       orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -160,78 +170,13 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
 
-    // Query object keys only after archiving under the user admission lock.
-    // Upload issuance takes the same lock and verifies archivedAt, so objects
-    // created by a request that won the race are included here.
-    const storedProject = await prisma.project.findUnique({
-      where: { id: projectId },
-      select: {
-        videos: {
-          select: {
-            sourceStorageKey: true,
-            transcriptStorageKey: true,
-            clips: {
-              select: {
-                outputStorageKey: true,
-                subtitleStorageKey: true,
-                thumbnailStorageKey: true,
-              },
-            },
-          },
-        },
-        musicUploads: { select: { storageKey: true } },
-      },
+    await enqueueDeleteProject({
+      jobId: `cleanup-${projectId}-${Date.now()}`,
+      videoId: projectId,
+      projectId,
+      userId: user.id,
+      cleanupRequestedAt: new Date().toISOString(),
     });
-    if (!storedProject) return reply.code(204).send();
-    const keys = [
-      ...storedProject.videos.flatMap((video) => [
-        video.sourceStorageKey,
-        video.transcriptStorageKey,
-        ...video.clips.flatMap((clip) => [
-          clip.outputStorageKey,
-          clip.subtitleStorageKey,
-          clip.thumbnailStorageKey,
-        ]),
-      ]),
-      ...storedProject.musicUploads.map(({ storageKey }) => storageKey),
-    ].filter((key): key is string => Boolean(key));
-
-    const deletions = await Promise.allSettled(keys.map((key) => storage.deleteObject(key)));
-    const failedDeletions = deletions.filter((result) => result.status === "rejected");
-    if (failedDeletions.length > 0) {
-      request.log.error(
-        { projectId, failedObjectCount: failedDeletions.length },
-        "Project storage cleanup was incomplete",
-      );
-      throw new AppError(
-        "STORAGE_ERROR",
-        "Project was archived, but storage cleanup is incomplete. Please retry deletion.",
-        503,
-      );
-    }
-    await prisma.$transaction([
-      prisma.clip.updateMany({
-        where: { projectId },
-        data: {
-          outputStorageKey: null,
-          subtitleStorageKey: null,
-          thumbnailStorageKey: null,
-          outputSizeBytes: null,
-          renderedAt: null,
-        },
-      }),
-      prisma.video.updateMany({
-        where: { projectId },
-        data: {
-          sourceStorageKey: null,
-          sourceSizeBytes: null,
-          transcriptStorageKey: null,
-        },
-      }),
-      prisma.musicUpload.deleteMany({
-        where: { projectId },
-      }),
-    ]);
-    return reply.code(204).send();
+    return reply.code(202).send({ cleanup: "queued" });
   });
 };

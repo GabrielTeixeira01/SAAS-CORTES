@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
 import {
   ProcessingJobStatus,
   ProcessingJobType,
@@ -54,6 +55,12 @@ const alreadyProcessingStatuses = new Set<VideoStatus>([
   VideoStatus.PROCESSING,
   VideoStatus.COMPLETED,
 ]);
+const multipartThresholdBytes = 16 * 1024 * 1024;
+const multipartPartSizeBytes = 10 * 1024 * 1024;
+const multipartCompleteSchema = z.object({
+  uploadId: z.string().min(1).max(1_000),
+  parts: z.array(z.object({ partNumber: z.number().int().positive().max(10_000), etag: z.string().min(1).max(500) })).min(1).max(10_000),
+});
 
 function normalizeEtag(value: string): string {
   return value.trim().replace(/^"|"$/g, "");
@@ -158,12 +165,6 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
         videoId,
         filename: input.filename,
       });
-      const upload = await storage.createPresignedUpload({
-        key,
-        contentType: input.mimeType,
-        contentLength: input.sizeBytes,
-        expiresInSeconds: env.UPLOAD_URL_TTL_SECONDS,
-      });
       const video = await prisma.$transaction(async (transaction) => {
         await lockUserAdmission(transaction, user.id);
         const activeProject = await transaction.project.findFirst({
@@ -188,6 +189,34 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
           },
         });
       });
+      if (input.sizeBytes >= multipartThresholdBytes) {
+        try {
+          const uploadId = await storage.createMultipartUpload({ key, contentType: input.mimeType });
+          const partCount = Math.ceil(input.sizeBytes / multipartPartSizeBytes);
+          const parts = await Promise.all(Array.from({ length: partCount }, async (_, index) => ({
+            partNumber: index + 1,
+            url: await storage.createPresignedUploadPart({
+              key,
+              uploadId,
+              partNumber: index + 1,
+              expiresInSeconds: env.UPLOAD_URL_TTL_SECONDS,
+            }),
+          })));
+          return reply.code(201).send({
+            video: presentVideo(video),
+            upload: { method: "MULTIPART", uploadId, partSize: multipartPartSizeBytes, parts },
+          });
+        } catch (error) {
+          await prisma.video.deleteMany({ where: { id: videoId, status: VideoStatus.UPLOADING } });
+          throw error;
+        }
+      }
+      const upload = await storage.createPresignedUpload({
+        key,
+        contentType: input.mimeType,
+        contentLength: input.sizeBytes,
+        expiresInSeconds: env.UPLOAD_URL_TTL_SECONDS,
+      });
       return reply.code(201).send({
         video: presentVideo(video),
         upload: {
@@ -197,6 +226,25 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
           expiresAt: upload.expiresAt,
         },
       });
+    },
+  );
+
+  fastify.post(
+    "/projects/:projectId/videos/:videoId/multipart-complete",
+    async (request) => {
+      const user = requireVerifiedUser(request);
+      const { projectId, videoId } = parseWith(videoInProjectParamsSchema, request.params);
+      const input = parseWith(multipartCompleteSchema, request.body);
+      const video = await findOwnedVideo(user.id, videoId);
+      if (video.projectId !== projectId || video.status !== VideoStatus.UPLOADING || !video.sourceStorageKey) {
+        throw new AppError("INVALID_VIDEO_STATE", "Este upload não pode mais ser concluído.", 409);
+      }
+      await storage.completeMultipartUpload({
+        key: video.sourceStorageKey,
+        uploadId: input.uploadId,
+        parts: input.parts.map((part) => ({ partNumber: part.partNumber, etag: normalizeEtag(part.etag) })),
+      });
+      return { completed: true };
     },
   );
 

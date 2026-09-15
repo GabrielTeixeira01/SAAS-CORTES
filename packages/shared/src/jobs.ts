@@ -8,7 +8,7 @@ import {
 
 export const VIDEO_PROCESSING_QUEUE = "video-processing" as const;
 
-export const videoJobNameSchema = z.enum(["process-video", "export-clip"]);
+export const videoJobNameSchema = z.enum(["process-video", "export-clip", "delete-project"]);
 export type VideoJobName = z.infer<typeof videoJobNameSchema>;
 
 export const jobStageSchema = z.enum([
@@ -68,6 +68,11 @@ export const exportClipJobDataSchema = baseVideoJobDataSchema.extend({
   clipId: z.string().min(1),
 });
 export type ExportClipJobData = z.infer<typeof exportClipJobDataSchema>;
+
+export const deleteProjectJobDataSchema = baseVideoJobDataSchema.extend({
+  cleanupRequestedAt: z.string().datetime(),
+});
+export type DeleteProjectJobData = z.infer<typeof deleteProjectJobDataSchema>;
 
 export const processingFailureSchema = z.object({
   code: z.string().min(1).max(100),

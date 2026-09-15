@@ -1,8 +1,7 @@
 """Local faster-whisper bridge for the Node.js video worker.
 
-The process accepts one JSON request on stdin and emits one JSON object per
-line on stdout. Loading the model once per job keeps chunk transcription local
-without loading it once for every audio file.
+With --serve, the process accepts JSON lines and retains the model across jobs.
+Without --serve, it accepts one request on stdin for standalone use.
 """
 
 from __future__ import annotations
@@ -104,15 +103,18 @@ def transcribe_chunk(
     }
 
 
-def main() -> None:
-    request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+def transcribe_request(request: dict[str, Any], models: dict) -> None:
     chunks = request.get("chunks")
     if not isinstance(chunks, list) or not chunks:
         raise ValueError("The transcription request must contain at least one audio chunk")
 
     device, compute_type = resolve_runtime(request["device"], request["computeType"])
-    emit({"type": "status", "phase": "loading-model"})
-    model = WhisperModel(request["model"], device=device, compute_type=compute_type)
+    key = (request["model"], device, compute_type)
+    if key not in models:
+        emit({"type": "status", "phase": "loading-model"})
+        models.clear()
+        models[key] = WhisperModel(request["model"], device=device, compute_type=compute_type)
+    model = models[key]
     emit({"type": "status", "phase": "transcribing"})
 
     task = request.get("task", "transcribe")
@@ -145,6 +147,20 @@ def main() -> None:
         )
 
     emit({"type": "complete", "device": device, "computeType": compute_type})
+
+
+def main() -> None:
+    models: dict = {}
+    if "--serve" in sys.argv:
+        for line in sys.stdin.buffer:
+            if not line.strip():
+                continue
+            try:
+                transcribe_request(json.loads(line.decode("utf-8")), models)
+            except Exception as error:
+                emit({"type": "error", "message": f"{type(error).__name__}: {error}"})
+    else:
+        transcribe_request(json.loads(sys.stdin.buffer.read().decode("utf-8")), models)
 
 
 if __name__ == "__main__":

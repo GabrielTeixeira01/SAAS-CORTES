@@ -84,13 +84,32 @@ export function resolveVerticalOutputDimensions(
   return { width: DEFAULT_VERTICAL_WIDTH, height: DEFAULT_VERTICAL_HEIGHT };
 }
 
+export interface CropPoint { time: number; x: number; y: number }
+
+function cropPosition(points: readonly CropPoint[], axis: "x" | "y"): string {
+  const clean = points.map((point) => {
+    if (!Number.isFinite(point.time) || point.time < 0 || !Number.isFinite(point[axis])) throw new Error("Invalid crop point");
+    return { time: point.time, value: Math.max(0, Math.min(1, point[axis])) };
+  }).sort((a, b) => a.time - b.time);
+  let expression = clean.at(-1)!.value.toFixed(4);
+  for (let i = clean.length - 2; i >= 0; i--) {
+    const a = clean[i]!;
+    const b = clean[i + 1]!;
+    if (b.time === a.time) continue;
+    expression = `if(lt(t,${b.time.toFixed(3)}),${a.value.toFixed(4)}+(${(b.value - a.value).toFixed(4)})*clip((t-${a.time.toFixed(3)})/${(b.time - a.time).toFixed(3)},0,1),${expression})`;
+  }
+  return expression;
+}
+
 export function resolveRenderFilter(
   outputWidth: number,
   outputHeight: number,
+  points: readonly CropPoint[] = [],
 ): string {
+  if (points.length > 46) throw new Error("Too many crop points");
   return [
     `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase`,
-    `crop=${outputWidth}:${outputHeight}`,
+    `crop=${outputWidth}:${outputHeight}${points.length ? `:x='(iw-ow)*(${cropPosition(points, "x")})':y='(ih-oh)*(${cropPosition(points, "y")})'` : ""}`,
     "setsar=1",
   ].join(",");
 }
@@ -311,6 +330,8 @@ export class VideoTools {
     height?: number;
     crf?: number;
     preset?: string;
+    threads?: number;
+    cropPoints?: readonly CropPoint[];
     musicPath?: string;
     musicVolume?: number;
     musicStartSeconds?: number;
@@ -331,7 +352,7 @@ export class VideoTools {
     );
     const fontsDirectory = escapeFfmpegFilterPath(path.resolve(this.fontsDirectory));
     const filter = [
-      resolveRenderFilter(width, height),
+      resolveRenderFilter(width, height, input.cropPoints),
       ...resolveVideoEffectsFilters(input.effects, duration),
       ...(input.subtitlePath
         ? [`ass=filename=${escapeFfmpegFilterPath(path.resolve(input.subtitlePath))}:fontsdir=${fontsDirectory}`]
@@ -387,6 +408,7 @@ export class VideoTools {
         "-y",
         "-ss",
         input.startSeconds.toFixed(3),
+        ...(input.threads ? ["-threads", String(Math.max(1, Math.floor(input.threads)))] : []),
         "-i",
         input.inputPath,
         ...musicInput,
@@ -399,6 +421,7 @@ export class VideoTools {
         filter,
         "-c:v",
         "libx264",
+        ...(input.threads ? ["-threads", String(Math.max(1, Math.floor(input.threads))), "-filter_threads", "1", "-filter_complex_threads", "1"] : []),
         "-preset",
         input.preset ?? "medium",
         "-crf",

@@ -3,6 +3,7 @@ import {
   DEFAULT_VIDEO_EFFECTS,
   captionPresetIdSchema,
   videoEffectsSchema,
+  reframeSchema,
 } from "@clipforge/shared";
 
 export function presentProject(
@@ -98,6 +99,7 @@ export function presentClip(clip: Clip) {
     renderSettings?.captionPresetId,
   );
   const effectsResult = videoEffectsSchema.safeParse(renderSettings?.effects);
+  const reframeResult = reframeSchema.safeParse(renderSettings?.reframe ?? {});
   return {
     id: clip.id,
     projectId: clip.projectId,
@@ -144,6 +146,7 @@ export function presentClip(clip: Clip) {
     },
     backgroundMusic: renderSettings?.backgroundMusic ?? null,
     effects: effectsResult.success ? effectsResult.data : DEFAULT_VIDEO_EFFECTS,
+    reframe: reframeResult.success ? reframeResult.data : reframeSchema.parse({}),
     failure:
       clip.failureCode || clip.failureMessage
         ? {

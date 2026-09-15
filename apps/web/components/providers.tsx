@@ -1026,7 +1026,7 @@ function SignupWelcomeDialog({
           <li>
             <CheckCircle2 size={16} aria-hidden="true" />
             <span>
-              <strong>54 créditos gratuitos</strong>, concedidos uma única vez
+              <strong>30 créditos gratuitos</strong>, concedidos uma única vez
             </span>
           </li>
           <li>

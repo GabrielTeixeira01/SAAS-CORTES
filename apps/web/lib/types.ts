@@ -109,6 +109,8 @@ export type BackgroundMusic = MusicMix & {
 export type BackgroundMusicDraft =
   BackgroundMusic | (MusicMix & { source: "DEVICE"; file: File });
 
+export type Reframe = { mode: "CENTER" | "MANUAL" | "AUTO"; x: number; y: number };
+
 export type Clip = {
   id: string;
   projectId: string;
@@ -130,6 +132,7 @@ export type Clip = {
   captions?: CaptionSelection;
   backgroundMusic?: BackgroundMusic | null;
   effects?: VideoEffects;
+  reframe?: Reframe;
 };
 
 export type MusicUploadTicket = {
@@ -141,8 +144,13 @@ export type MusicUploadTicket = {
 
 export type UploadTicket = {
   video: Video;
-  uploadUrl: string;
+  uploadUrl?: string;
   headers?: Record<string, string>;
+  multipart?: {
+    uploadId: string;
+    partSize: number;
+    parts: Array<{ partNumber: number; url: string }>;
+  };
 };
 
 export type SubscriptionPlan = "FREE" | "STARTER" | "PRO";

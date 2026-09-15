@@ -6,8 +6,10 @@ import { loadWorkerEnv } from "../env.js";
 import { LocalTranscriptionService } from "./transcription.js";
 
 const temporaryDirectories: string[] = [];
+const services: LocalTranscriptionService[] = [];
 
 afterEach(async () => {
+  services.splice(0).forEach((service) => service.close());
   await Promise.all(
     temporaryDirectories.splice(0).map((directory) =>
       rm(directory, { recursive: true, force: true }),
@@ -22,8 +24,7 @@ describe("local transcription process adapter", () => {
     const scriptPath = path.join(directory, "fake-transcriber.cjs");
     await writeFile(
       scriptPath,
-      `process.stdin.resume();
-process.stdin.on("end", () => {
+      `require("node:readline").createInterface({ input: process.stdin }).on("line", () => {
   console.log(JSON.stringify({ type: "status", phase: "loading-model" }));
   console.log(JSON.stringify({ type: "status", phase: "transcribing" }));
   console.log(JSON.stringify({ type: "progress", phase: "transcribing", ratio: 0.5 }));
@@ -54,6 +55,7 @@ process.stdin.on("end", () => {
       WHISPER_COMPUTE_TYPE: "int8",
     });
     const service = new LocalTranscriptionService(env);
+    services.push(service);
     const onChunkComplete = vi.fn();
     const onProgress = vi.fn();
 
@@ -93,8 +95,7 @@ process.stdin.on("end", () => {
     const scriptPath = path.join(directory, "fake-transcriber.cjs");
     await writeFile(
       scriptPath,
-      `process.stdin.resume();
-process.stdin.on("end", () => {
+      `require("node:readline").createInterface({ input: process.stdin }).on("line", () => {
   console.log(JSON.stringify({ type: "status", phase: "loading-model" }));
   setTimeout(() => {}, 1000);
 });`,
@@ -108,6 +109,7 @@ process.stdin.on("end", () => {
       WHISPER_COMPUTE_TYPE: "int8",
     });
     const service = new LocalTranscriptionService(env);
+    services.push(service);
     const callbackFailure = new Error("processing canceled");
 
     await expect(
@@ -127,10 +129,7 @@ process.stdin.on("end", () => {
     const scriptPath = path.join(directory, "fake-transcriber.cjs");
     await writeFile(
       scriptPath,
-      `let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { input += chunk; });
-process.stdin.on("end", () => {
+      `require("node:readline").createInterface({ input: process.stdin }).on("line", (input) => {
   const request = JSON.parse(input);
   console.log(JSON.stringify({
     type: "chunk",
@@ -155,6 +154,7 @@ process.stdin.on("end", () => {
       WHISPER_COMPUTE_TYPE: "int8",
     });
     const service = new LocalTranscriptionService(env);
+    services.push(service);
 
     const result = await service.transcribe(
       [{ path: "first.mp3", index: 0, offsetSeconds: 0, durationSeconds: 1 }],

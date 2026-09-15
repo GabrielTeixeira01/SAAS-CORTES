@@ -1,11 +1,15 @@
 import {
   DeleteObjectsCommand,
   DeleteObjectCommand,
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
+  UploadPartCommand,
   S3Client,
   type GetObjectCommandOutput,
   type PutObjectCommandInput,
@@ -187,6 +191,53 @@ export class R2Storage {
     };
   }
 
+  async createMultipartUpload(input: { key: string; contentType: string }): Promise<string> {
+    const result = await this.client.send(new CreateMultipartUploadCommand({
+      Bucket: this.bucket,
+      Key: input.key,
+      ContentType: input.contentType,
+    }));
+    if (!result.UploadId) throw new Error("Object storage did not return a multipart upload id");
+    return result.UploadId;
+  }
+
+  async createPresignedUploadPart(input: {
+    key: string;
+    uploadId: string;
+    partNumber: number;
+    expiresInSeconds?: number;
+  }): Promise<string> {
+    return getSignedUrl(this.client, new UploadPartCommand({
+      Bucket: this.bucket,
+      Key: input.key,
+      UploadId: input.uploadId,
+      PartNumber: input.partNumber,
+    }), { expiresIn: input.expiresInSeconds ?? 900 });
+  }
+
+  async completeMultipartUpload(input: {
+    key: string;
+    uploadId: string;
+    parts: Array<{ partNumber: number; etag: string }>;
+  }): Promise<void> {
+    await this.client.send(new CompleteMultipartUploadCommand({
+      Bucket: this.bucket,
+      Key: input.key,
+      UploadId: input.uploadId,
+      MultipartUpload: {
+        Parts: input.parts.map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })),
+      },
+    }));
+  }
+
+  async abortMultipartUpload(input: { key: string; uploadId: string }): Promise<void> {
+    await this.client.send(new AbortMultipartUploadCommand({
+      Bucket: this.bucket,
+      Key: input.key,
+      UploadId: input.uploadId,
+    }));
+  }
+
   async createPresignedDownload(input: PresignedDownloadRequest): Promise<PresignedUrlResult> {
     const expiresInSeconds = input.expiresInSeconds ?? 900;
     const filename = input.downloadFilename
@@ -322,6 +373,14 @@ export const storage = {
     getStorage().createPresignedUpload(input),
   createPresignedDownload: (input: PresignedDownloadRequest) =>
     getStorage().createPresignedDownload(input),
+  createMultipartUpload: (input: Parameters<R2Storage["createMultipartUpload"]>[0]) =>
+    getStorage().createMultipartUpload(input),
+  createPresignedUploadPart: (input: Parameters<R2Storage["createPresignedUploadPart"]>[0]) =>
+    getStorage().createPresignedUploadPart(input),
+  completeMultipartUpload: (input: Parameters<R2Storage["completeMultipartUpload"]>[0]) =>
+    getStorage().completeMultipartUpload(input),
+  abortMultipartUpload: (input: Parameters<R2Storage["abortMultipartUpload"]>[0]) =>
+    getStorage().abortMultipartUpload(input),
   headObject: (key: string) => getStorage().headObject(key),
   getObject: (key: string) => getStorage().getObject(key),
   downloadObject: (key: string) => getStorage().downloadObject(key),

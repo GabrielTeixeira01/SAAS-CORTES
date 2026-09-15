@@ -5,6 +5,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import {
   ClipStatus,
+  CropMode,
   ProcessingJobStatus,
   ProcessingJobType,
   ProcessingStage,
@@ -26,6 +27,7 @@ import {
   type CaptionSelection,
   type ExportClipJobData,
   type VideoEffects,
+  type Reframe,
 } from "@clipforge/shared";
 import { storage } from "@clipforge/storage";
 import { getEnv } from "../config/env.js";
@@ -53,12 +55,14 @@ function mergedRenderSettings(
   backgroundMusic: BackgroundMusic | null | undefined,
   captions: CaptionSelection | undefined,
   effects: VideoEffects | undefined,
+  reframe: Reframe | undefined,
 ): Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined {
   if (
     outlineWidth === undefined &&
     backgroundMusic === undefined &&
     captions === undefined &&
-    effects === undefined
+    effects === undefined &&
+    reframe === undefined
   ) return undefined;
   const base =
     current && typeof current === "object" && !Array.isArray(current)
@@ -72,6 +76,7 @@ function mergedRenderSettings(
       ? {}
       : { captionsEnabled: captions.enabled, captionPresetId: captions.presetId }),
     ...(effects === undefined ? {} : { effects }),
+    ...(reframe === undefined ? {} : { reframe }),
   };
 }
 
@@ -110,6 +115,10 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
     if (clips.length === 0) {
       throw new AppError("INVALID_VIDEO_STATE", "Nenhum clipe pronto para download", 409);
     }
+    request.log.info(
+      { event: "clip_download", kind: "project_zip", userId: user.id, projectId, clipCount: clips.length },
+      "project clips download requested",
+    );
 
     const entries = await Promise.all(clips.map(async (clip, index) => {
       const object = await storage.getObject(clip.outputStorageKey!);
@@ -208,13 +217,15 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
       style !== undefined ||
       input.backgroundMusic !== undefined ||
       input.captions !== undefined ||
-      input.effects !== undefined;
+      input.effects !== undefined ||
+      input.reframe !== undefined;
     const renderSettings = mergedRenderSettings(
       clip.renderSettings,
       style?.outlineWidth,
       input.backgroundMusic,
       input.captions,
       input.effects,
+      input.reframe,
     );
     const updated = await prisma.$transaction(async (transaction) => {
       const changed = await transaction.clip.updateMany({
@@ -243,6 +254,9 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
           : {}),
         ...(style?.position !== undefined ? { captionPosition: style.position } : {}),
         ...(renderSettings === undefined ? {} : { renderSettings }),
+        ...(input.reframe === undefined
+          ? {}
+          : { cropMode: input.reframe.mode === "AUTO" ? CropMode.SMART_SPEAKER : CropMode.CENTER }),
         ...(renderChanged
           ? {
               status: ClipStatus.SUGGESTED,
@@ -468,6 +482,10 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
       downloadFilename: `${clip.title ?? `clip-${clip.ordinal}`}.mp4`,
       disposition: "attachment",
     });
+    request.log.info(
+      { event: "clip_download", kind: "single", userId: user.id, projectId: clip.projectId, clipId },
+      "clip download requested",
+    );
     return { url: signed.url, expiresAt: signed.expiresAt };
   });
 
@@ -478,6 +496,10 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
     if (clip.status !== ClipStatus.READY || !clip.outputStorageKey) {
       throw new AppError("INVALID_VIDEO_STATE", "Rendered clip is not ready", 409);
     }
+    request.log.info(
+      { event: "clip_download", kind: "share", userId: user.id, projectId: clip.projectId, clipId },
+      "clip share file requested",
+    );
 
     const result = await storage.getObject(clip.outputStorageKey);
     if (!result.Body) {

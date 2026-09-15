@@ -1,4 +1,6 @@
 node_modules/
+.venv-worker/
+artifacts/benchmarks/
 .next/
 dist/
 coverage/

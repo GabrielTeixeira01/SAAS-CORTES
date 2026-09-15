@@ -70,6 +70,7 @@ const workerEnvSchema = z
     FFPROBE_PATH: z.string().trim().min(1).default("ffprobe"),
     YTDLP_PATH: z.string().trim().min(1).default("yt-dlp"),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+    WORKER_COST_PER_HOUR_CENTS: z.coerce.number().nonnegative().default(0),
     RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),
     WORKER_TEMP_DIR: optionalNonemptyString,
     VIDEO_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(7),

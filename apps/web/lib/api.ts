@@ -88,6 +88,11 @@ type ApiClip = Partial<Clip> & {
   status: string;
 };
 
+export type CursorPage<T> = {
+  items: T[];
+  nextCursor: string | null;
+};
+
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333"
 ).replace(/\/$/, "");
@@ -150,6 +155,54 @@ async function uploadWithXhr({
     signal?.addEventListener("abort", abortUpload, { once: true });
     xhr.send(file);
   });
+}
+
+async function uploadPartWithXhr(input: {
+  url: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    if (input.signal?.aborted) return reject(abortedUploadError());
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    xhr.open("PUT", input.url);
+    xhr.addEventListener("load", () => {
+      input.signal?.removeEventListener("abort", abort);
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`O storage recusou uma parte do upload (HTTP ${xhr.status}).`));
+        return;
+      }
+      const etag = xhr.getResponseHeader("etag");
+      if (!etag) {
+        reject(new Error("O storage não expôs o ETag necessário para concluir o upload."));
+        return;
+      }
+      resolve(etag);
+    });
+    xhr.addEventListener("error", () => reject(new Error("Uma parte do upload foi interrompida.")));
+    xhr.addEventListener("abort", () => reject(abortedUploadError()));
+    input.signal?.addEventListener("abort", abort, { once: true });
+    xhr.send(input.body);
+  });
+}
+
+async function retryUploadPart(input: {
+  url: string;
+  body: Blob;
+  signal?: AbortSignal;
+}): Promise<string> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await uploadPartWithXhr(input);
+    } catch (error) {
+      if (input.signal?.aborted) throw error;
+      lastError = error;
+      await new Promise((resolve) => window.setTimeout(resolve, 500 * 2 ** attempt));
+    }
+  }
+  throw lastError;
 }
 
 function unwrap<T>(payload: T | { data: T }): T {
@@ -224,6 +277,7 @@ function normalizeClip(clip: ApiClip): Clip {
     captions: clip.captions ?? { enabled: true, presetId: "KARAOKE" },
     backgroundMusic: clip.backgroundMusic ?? null,
     effects: clip.effects,
+    reframe: clip.reframe,
   };
 }
 
@@ -302,12 +356,18 @@ export class ApiClient {
     return "project" in response ? response.project : response;
   }
 
-  async listProjects(): Promise<Project[]> {
-    const response = await this.request<{ projects?: Project[] } | Project[]>(
-      "/v1/projects",
+  async listProjects(input: { cursor?: string; search?: string; limit?: number } = {}): Promise<CursorPage<Project>> {
+    const params = new URLSearchParams();
+    if (input.cursor) params.set("cursor", input.cursor);
+    if (input.search?.trim()) params.set("search", input.search.trim());
+    if (input.limit) params.set("limit", String(input.limit));
+    const response = await this.request<
+      { projects?: Project[]; nextCursor?: string | null } | Project[]
+    >(
+      `/v1/projects${params.size ? `?${params.toString()}` : ""}`,
     );
-    if (Array.isArray(response)) return response;
-    return response.projects ?? [];
+    if (Array.isArray(response)) return { items: response, nextCursor: null };
+    return { items: response.projects ?? [], nextCursor: response.nextCursor ?? null };
   }
 
   async renameProject(projectId: string, name: string): Promise<Project> {
@@ -354,7 +414,9 @@ export class ApiClient {
       | UploadTicket
       | {
           video: ApiVideo;
-          upload: { url: string; headers?: Record<string, string> };
+          upload:
+            | { method: "PUT"; url: string; headers?: Record<string, string> }
+            | { method: "MULTIPART"; uploadId: string; partSize: number; parts: Array<{ partNumber: number; url: string }> };
         }
     >(`/v1/projects/${projectId}/videos/upload-url`, {
       method: "POST",
@@ -367,6 +429,16 @@ export class ApiClient {
     });
 
     if ("upload" in response) {
+      if (response.upload.method === "MULTIPART") {
+        return {
+          video: normalizeVideo(response.video),
+          multipart: {
+            uploadId: response.upload.uploadId,
+            partSize: response.upload.partSize,
+            parts: response.upload.parts,
+          },
+        };
+      }
       return {
         video: normalizeVideo(response.video),
         uploadUrl: response.upload.url,
@@ -384,6 +456,32 @@ export class ApiClient {
     onProgress: (value: number) => void,
     signal?: AbortSignal,
   ) {
+    if (ticket.multipart) {
+      const completed: Array<{ partNumber: number; etag: string }> = [];
+      let completedBytes = 0;
+      let nextIndex = 0;
+      const workers = Array.from({ length: Math.min(3, ticket.multipart.parts.length) }, async () => {
+        while (nextIndex < ticket.multipart!.parts.length) {
+          const part = ticket.multipart!.parts[nextIndex++];
+          if (!part) return;
+          const start = (part.partNumber - 1) * ticket.multipart!.partSize;
+          const body = file.slice(start, Math.min(file.size, start + ticket.multipart!.partSize));
+          const etag = await retryUploadPart({ url: part.url, body, signal });
+          completed.push({ partNumber: part.partNumber, etag });
+          completedBytes += body.size;
+          onProgress(Math.round((completedBytes / file.size) * 100));
+        }
+      });
+      await Promise.all(workers);
+      completed.sort((a, b) => a.partNumber - b.partNumber);
+      await this.request(
+        `/v1/projects/${ticket.video.projectId}/videos/${ticket.video.id}/multipart-complete`,
+        { method: "POST", body: JSON.stringify({ uploadId: ticket.multipart.uploadId, parts: completed }), signal },
+      );
+      onProgress(100);
+      return;
+    }
+    if (!ticket.uploadUrl) throw new Error("A API não retornou uma URL de upload.");
     await uploadWithXhr({
       url: ticket.uploadUrl,
       headers: ticket.headers ?? { "content-type": file.type || "video/mp4" },
@@ -506,12 +604,24 @@ export class ApiClient {
     return normalizeJob("job" in response ? response.job : response);
   }
 
-  async listClips(projectId: string): Promise<Clip[]> {
-    const response = await this.request<ApiClip[] | { clips: ApiClip[] }>(
-      `/v1/projects/${projectId}/clips`,
+  async listClips(
+    projectId: string,
+    input: { cursor?: string; status?: string; limit?: number } = {},
+  ): Promise<CursorPage<Clip>> {
+    const params = new URLSearchParams();
+    if (input.cursor) params.set("cursor", input.cursor);
+    if (input.status) params.set("status", input.status);
+    if (input.limit) params.set("limit", String(input.limit));
+    const response = await this.request<
+      ApiClip[] | { clips: ApiClip[]; nextCursor?: string | null }
+    >(
+      `/v1/projects/${projectId}/clips${params.size ? `?${params.toString()}` : ""}`,
     );
     const clips = Array.isArray(response) ? response : response.clips;
-    return clips.map(normalizeClip).sort((a, b) => b.score - a.score);
+    return {
+      items: clips.map(normalizeClip).sort((a, b) => b.score - a.score),
+      nextCursor: Array.isArray(response) ? null : response.nextCursor ?? null,
+    };
   }
 
   async getSourceUrl(videoId: string): Promise<string> {
@@ -569,6 +679,7 @@ export class ApiClient {
       backgroundMusic: BackgroundMusic | null;
       captions: CaptionSelection;
       effects?: VideoEffects;
+      reframe?: import("./types").Reframe;
     },
   ): Promise<Clip> {
     const response = await this.request<ApiClip | { clip: ApiClip }>(
@@ -582,6 +693,7 @@ export class ApiClient {
           backgroundMusic: input.backgroundMusic,
           captions: input.captions,
           ...(input.effects ? { effects: input.effects } : {}),
+          ...(input.reframe ? { reframe: input.reframe } : {}),
         }),
       },
     );

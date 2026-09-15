@@ -28,9 +28,11 @@ import type {
   CaptionSelection,
   Clip,
   SubtitleStyle,
+  Reframe,
 } from "@/lib/types";
 import { CaptionPresetPicker } from "./caption-preset-picker";
 import { MusicPicker } from "./music-picker";
+import { ReframeEditor } from "./reframe-editor";
 
 const defaultStyle: SubtitleStyle = {
   fontFamily: "Montserrat Black",
@@ -83,6 +85,7 @@ function formatAspectRatio(width: number, height: number): string {
 
 export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUpdated }: Props) {
   const [startMs, setStartMs] = useState(clip.startMs);
+  const [reframe, setReframe] = useState<Reframe>(clip.reframe ?? { mode: "CENTER", x: 0.5, y: 0.5 });
   const [endMs, setEndMs] = useState(clip.endMs);
   const [style, setStyle] = useState<SubtitleStyle>({ ...defaultStyle, ...clip.subtitleStyle });
   const [backgroundMusic, setBackgroundMusic] = useState<BackgroundMusicDraft | null>(
@@ -194,6 +197,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
         startMs,
         endMs,
         subtitleStyle: style,
+        reframe,
         backgroundMusic: resolvedMusic,
         captions,
       });
@@ -311,6 +315,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
   }
 
   function restoreAdjustments() {
+    setReframe(clip.reframe ?? { mode: "CENTER", x: 0.5, y: 0.5 });
     setStartMs(clip.startMs);
     setEndMs(clip.endMs);
     setStyle({ ...defaultStyle, ...clip.subtitleStyle });
@@ -625,6 +630,9 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
               />
             </label>
           </div>
+
+          <ReframeEditor api={api} videoId={clip.videoId} startMs={startMs} endMs={endMs}
+            width={outputWidth} height={outputHeight} value={reframe} onChange={setReframe} />
 
           <div className="clip-caption-editor">
             <CaptionPresetPicker

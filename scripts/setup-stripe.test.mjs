@@ -10,10 +10,10 @@ import {
 
 test("the Stripe catalog matches the application plans", () => {
   assert.deepEqual(STRIPE_CATALOG.map((entry) => entry.slug), ["STARTER", "PRO"]);
-  assert.equal(STRIPE_CATALOG[0].prices.MONTHLY.amount, 4_800);
-  assert.equal(STRIPE_CATALOG[0].prices.ANNUAL.amount, 46_080);
-  assert.equal(STRIPE_CATALOG[1].prices.MONTHLY.amount, 9_700);
-  assert.equal(STRIPE_CATALOG[1].prices.ANNUAL.amount, 93_120);
+  assert.equal(STRIPE_CATALOG[0].prices.MONTHLY.amount, 5_900);
+  assert.equal(STRIPE_CATALOG[0].prices.ANNUAL.amount, 56_640);
+  assert.equal(STRIPE_CATALOG[1].prices.MONTHLY.amount, 11_900);
+  assert.equal(STRIPE_CATALOG[1].prices.ANNUAL.amount, 114_240);
 });
 
 test("the webhook catalog covers the subscription lifecycle", () => {

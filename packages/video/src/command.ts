@@ -58,6 +58,7 @@ function appendCaptured(current: string, chunk: string, maxBytes: number): strin
 
 /** Runs an executable directly. Arguments never pass through a command shell. */
 export const runCommand: CommandRunner = async (executable, args, options = {}) => {
+  options.signal?.throwIfAborted();
   const maxCaptureBytes = options.maxCaptureBytes ?? 2 * 1024 * 1024;
 
   return await new Promise<CommandResult>((resolve, reject) => {

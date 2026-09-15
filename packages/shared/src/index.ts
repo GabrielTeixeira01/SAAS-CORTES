@@ -1,6 +1,7 @@
 export * from "./errors.js";
 export * from "./captions.js";
 export * from "./effects.js";
+export * from "./reframe.js";
 export * from "./jobs.js";
 export * from "./music.js";
 export * from "./schemas.js";

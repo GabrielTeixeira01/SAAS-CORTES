@@ -24,6 +24,7 @@ import {
   DEFAULT_VIDEO_EFFECTS,
   resolveProcessingWindow,
   videoEffectsSchema,
+  reframeSchema,
   type BackgroundMusic,
   type ProcessingWindow,
 } from "@clipforge/shared";
@@ -37,6 +38,9 @@ import {
   VideoTools,
 } from "@clipforge/video";
 import { AiServices } from "./ai.js";
+import { RenderPool } from "./resources.js";
+import { PipelineTimings } from "./performance.js";
+import { trackFaces } from "./services/reframe.js";
 import type { WorkerEnv } from "./env.js";
 import { normalizePipelineError, PipelineError } from "./errors.js";
 import {
@@ -444,6 +448,7 @@ async function getOrCreateTranscript(input: {
               : `Transcrevendo áudio localmente (${Math.round(ratio * 100)}%)`,
       });
     },
+    input.execution.signal,
   );
 
   await input.execution.checkpoint();
@@ -503,6 +508,7 @@ async function prepareClips(input: {
     true,
   );
   const moments = await input.dependencies.ai.selectViralMoments({
+    signal: input.execution.signal,
     transcript: input.transcript,
     durationSeconds: input.durationSeconds,
     count: input.data.requestedClipCount,
@@ -562,6 +568,7 @@ async function prepareClips(input: {
           position: input.data.captionPosition ?? presetCaptionStyle.position,
         };
         const initialRenderSettings = toJsonValue({
+          reframe: { mode: "AUTO", x: 0.5, y: 0.5 },
           ...(input.data.backgroundMusic
             ? { backgroundMusic: input.data.backgroundMusic }
             : {}),
@@ -589,7 +596,7 @@ async function prepareClips(input: {
             viralScore: moment.score,
             justification: moment.justification,
             status: "QUEUED",
-            cropMode: "CENTER",
+            cropMode: "SMART_SPEAKER",
             captionFontFamily: captionStyle.fontFamily,
             captionFontSize: captionStyle.fontSize,
             captionPrimaryColor: captionStyle.primaryColor,
@@ -609,7 +616,7 @@ async function prepareClips(input: {
             viralScore: moment.score,
             justification: moment.justification,
             status: "QUEUED",
-            cropMode: "CENTER",
+            cropMode: "SMART_SPEAKER",
             captionFontFamily: captionStyle.fontFamily,
             captionFontSize: captionStyle.fontSize,
             captionPrimaryColor: captionStyle.primaryColor,
@@ -641,7 +648,11 @@ async function prepareClips(input: {
 }
 
 export class VideoPipeline {
-  constructor(private readonly dependencies: PipelineDependencies) {}
+  private readonly renders: RenderPool;
+  constructor(private readonly dependencies: PipelineDependencies) {
+    this.renders = new RenderPool(dependencies.env.RENDER_CONCURRENCY);
+    console.info(JSON.stringify({ event: "render_budget", ...this.renders.budget }));
+  }
 
   private async renderAndUploadClip(context: RenderClipContext): Promise<Clip> {
     const { clip } = context;
@@ -770,7 +781,22 @@ export class VideoPipeline {
       });
       let lastReportedRatio = -1;
       let renderProgressWrites = Promise.resolve();
-      await this.dependencies.videoTools.renderVerticalClip({
+      const parsedReframe = reframeSchema.safeParse(currentRenderSettings.reframe ?? {});
+      const reframe = parsedReframe.success ? parsedReframe.data : reframeSchema.parse({});
+      await this.renders.run(async () => {
+        let cropPoints = reframe.mode === "MANUAL" ? [{ time: 0, x: reframe.x, y: reframe.y }] : [];
+        if (reframe.mode === "AUTO") {
+          try {
+            cropPoints = await trackFaces(this.dependencies.env, {
+              path: context.sourcePath, startSeconds, endSeconds, width: clip.outputWidth, height: clip.outputHeight,
+            }, context.execution.signal);
+          } catch (error) {
+            context.execution.throwIfAborted();
+            console.warn(JSON.stringify({ event: "face_tracking_fallback", clipId: clip.id,
+              reason: error instanceof Error ? error.message.slice(0, 200) : "Tracking failed" }));
+          }
+        }
+        await this.dependencies.videoTools.renderVerticalClip({
         inputPath: context.sourcePath,
         outputPath,
         ...(subtitlePath ? { subtitlePath } : {}),
@@ -780,6 +806,8 @@ export class VideoPipeline {
         height: clip.outputHeight,
         crf: this.dependencies.env.OUTPUT_CRF,
         preset: this.dependencies.env.OUTPUT_PRESET,
+        threads: this.renders.budget.threads,
+        cropPoints,
         effects,
         signal: context.execution.signal,
         ...(musicPath
@@ -809,7 +837,8 @@ export class VideoPipeline {
             )
             .catch(() => undefined);
         },
-      });
+        });
+      }, context.execution.signal);
       await renderProgressWrites;
       await context.execution.checkpoint();
 
@@ -892,7 +921,7 @@ export class VideoPipeline {
           failureMessage: null,
           renderSettings: toJsonValue({
             ...currentRenderSettings,
-            cropMode: "CENTER",
+            cropMode: reframe.mode === "AUTO" ? "SMART_SPEAKER" : "CENTER",
             width: clip.outputWidth,
             height: clip.outputHeight,
             crf: this.dependencies.env.OUTPUT_CRF,
@@ -979,6 +1008,8 @@ export class VideoPipeline {
       this.dependencies.env,
     );
     const execution = new JobExecutionGuard(data.jobId, expectedAttempt);
+    const timings = new PipelineTimings(this.dependencies.env.WORKER_COST_PER_HOUR_CENTS);
+    let succeeded = false;
     try {
       await execution.start();
       const activatedVideo = await prisma.video.updateMany({
@@ -1042,6 +1073,8 @@ export class VideoPipeline {
         downloaded.path,
         execution.signal,
       );
+      timings.setSourceDuration(probe.durationSeconds);
+      timings.mark("downloadAndProbe");
       if (!probe.hasVideo)
         throw new PipelineError(
           "SOURCE_WITHOUT_VIDEO",
@@ -1123,6 +1156,7 @@ export class VideoPipeline {
         processingWindow,
         execution,
       });
+      timings.mark("transcription");
       const clips = await prepareClips({
         data,
         video,
@@ -1133,16 +1167,19 @@ export class VideoPipeline {
         execution,
       });
 
+      timings.mark("analysis");
       // A bounded pool cuts multi-clip latency without saturating CPU and RAM.
       const completedClips = new Array<Clip>(clips.length);
       let nextClipIndex = 0;
+      let renderFailed = false;
       const renderNext = async (): Promise<void> => {
-        while (true) {
+        while (!renderFailed) {
           const index = nextClipIndex;
           nextClipIndex += 1;
           const clip = clips[index];
           if (!clip) return;
-          completedClips[index] = await this.renderAndUploadClip({
+          try {
+            completedClips[index] = await this.renderAndUploadClip({
             clip,
             video,
             sourcePath: downloaded.path,
@@ -1156,19 +1193,23 @@ export class VideoPipeline {
             force: false,
             execution,
           });
+          } catch (error) { renderFailed = true; throw error; }
         }
       };
-      await Promise.all(
+      const renderResults = await Promise.allSettled(
         Array.from(
           {
             length: Math.min(
-              this.dependencies.env.RENDER_CONCURRENCY,
+              this.renders.budget.concurrency,
               clips.length,
             ),
           },
           () => renderNext(),
         ),
       );
+      const renderFailure = renderResults.find((result) => result.status === "rejected");
+      if (renderFailure?.status === "rejected") throw renderFailure.reason;
+      timings.mark("renderAndUpload");
       await reporter.report(
         {
           percent: 97,
@@ -1214,11 +1255,13 @@ export class VideoPipeline {
           message: "Processamento concluído",
         })
         .catch(() => undefined);
+      succeeded = true;
       return result;
     } catch (error) {
       execution.throwIfAborted();
       throw error;
     } finally {
+      timings.finish(data.jobId, succeeded);
       execution.stop();
       await removeWorkingDirectory(
         workingDirectory,

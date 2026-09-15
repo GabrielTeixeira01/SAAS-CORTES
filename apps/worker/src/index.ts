@@ -9,6 +9,7 @@ import {
   checkQueueConnection,
   createQueueConnection,
   exportClipJobDataSchema,
+  deleteProjectJobDataSchema,
   getVideoQueue,
   processVideoJobDataSchema,
   VIDEO_PROCESSING_QUEUE,
@@ -25,8 +26,9 @@ import { VideoTools } from "@clipforge/video";
 import { Worker, type Job } from "bullmq";
 import pino from "pino";
 import { AiServices } from "./ai.js";
+import { cleanupArchivedProject } from "./services/project-cleanup.js";
 import { loadWorkerEnv } from "./env.js";
-import { errorStack, normalizePipelineError, ProcessingCanceledError } from "./errors.js";
+import { errorStack, normalizePipelineError, PipelineError, ProcessingCanceledError } from "./errors.js";
 import { sendProjectReadyEmail } from "./notifications.js";
 import { VideoPipeline } from "./pipeline.js";
 import {
@@ -520,7 +522,8 @@ async function main(): Promise<void> {
   } finally {
     if (readinessTimer) clearTimeout(readinessTimer);
   }
-  const pipeline = new VideoPipeline({ env, videoTools, ai: new AiServices(env) });
+  const ai = new AiServices(env);
+  const pipeline = new VideoPipeline({ env, videoTools, ai });
   const worker = new Worker<VideoQueueJobData, unknown, VideoJobNameType>(
     VIDEO_PROCESSING_QUEUE,
     async (job) => {
@@ -602,6 +605,20 @@ async function main(): Promise<void> {
         }
         if (job.name === VideoJobName.EXPORT_CLIP) {
           return await pipeline.exportClip(job, exportClipJobDataSchema.parse(job.data));
+        }
+        if (job.name === VideoJobName.DELETE_PROJECT) {
+          const data = deleteProjectJobDataSchema.parse(job.data);
+          try {
+            await cleanupArchivedProject(data);
+          } catch (error) {
+            throw new PipelineError(
+              "PROJECT_CLEANUP_FAILED",
+              error instanceof Error ? error.message : "Project cleanup failed",
+              true,
+              error,
+            );
+          }
+          return { projectId: data.projectId };
         }
         job.discard();
         throw new Error(`Unsupported video job name: ${job.name}`);
@@ -712,11 +729,12 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, "shutting down worker");
-    const forcedExit = setTimeout(() => process.exit(1), 30_000);
+    const forcedExit = setTimeout(() => { ai.close(); process.exit(1); }, 30_000);
     forcedExit.unref();
     clearInterval(reconciliationTimer);
     clearInterval(retentionTimer);
     await worker.close(false).catch((error) => logger.error({ error }, "failed to close worker"));
+    ai.close();
     await Promise.allSettled([...eventPersistence]);
     await reconciliationInFlight;
     await retentionInFlight;
