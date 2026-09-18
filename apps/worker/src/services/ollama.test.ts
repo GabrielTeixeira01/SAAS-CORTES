@@ -1,6 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadWorkerEnv } from "../env.js";
-import { OllamaChatClient } from "./ollama.js";
+import { OllamaChatClient, parseRetryDuration } from "./ollama.js";
+
+it("parses compound daily quota reset times", () => {
+  expect(parseRetryDuration("39m32.544s")).toBe(2372794);
+  expect(parseRetryDuration("1h2m3s")).toBe(3723250);
+});
+
+it("shares quota cooldown across clients and resumes after expiry", async () => {
+  const state = new Map<string, number>();
+  const cooldown = { get: async (key: string) => state.get(key) ?? 0,
+    set: async (key: string, until: number) => { state.set(key, until); } };
+  let groqCalls = 0;
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    if (String(url).includes("groq.com")) {
+      groqCalls++;
+      return Response.json({ error: { message: "tokens per day (TPD). Please try again in 39m32.544s." } }, { status: 429 });
+    }
+    return Response.json({ message: { content: "OK" } });
+  });
+  const env = loadWorkerEnv({ AI_PROVIDER: "groq", GROQ_API_KEY: "test", OLLAMA_API_KEY: "test", AI_FALLBACK_ENABLED: "true" });
+  await expect(new OllamaChatClient(env, { fetch: fetchMock, cooldown }).chat("p", "s")).resolves.toBe("OK");
+  await expect(new OllamaChatClient(env, { fetch: fetchMock, cooldown }).chat("p", "s")).resolves.toBe("OK");
+  expect(groqCalls).toBe(1);
+  for (const key of state.keys()) state.set(key, Date.now() - 1);
+  await expect(new OllamaChatClient(env, { fetch: fetchMock, cooldown }).chat("p", "s")).resolves.toBe("OK");
+  expect(groqCalls).toBe(2);
+});
 
 describe("AI provider fallback", () => {
   it("falls back from Ollama API to Groq when Groq is configured", async () => {
@@ -48,6 +74,43 @@ describe("AI provider fallback", () => {
       { url: "https://api.groq.com/openai/v1/chat/completions", authorization: "Bearer groq-key" },
     ]);
   });
+
+  it("does not start a fallback after the job is canceled", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      controller.abort(new Error("job canceled"));
+      throw controller.signal.reason;
+    });
+    const env = loadWorkerEnv({
+      AI_PROVIDER: "groq",
+      AI_FALLBACK_ENABLED: "true",
+      GROQ_API_KEY: "groq-key",
+      OLLAMA_API_KEY: "ollama-key",
+      OLLAMA_MAX_RETRIES: "2",
+    });
+
+    await expect(new OllamaChatClient(env, { fetch: fetchMock }).chat(
+      "prompt", "system", undefined, controller.signal,
+    )).rejects.toThrow("job canceled");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not send a request when cancellation is already known", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("job canceled"));
+    const fetchMock = vi.fn<typeof fetch>();
+    const env = loadWorkerEnv({
+      AI_PROVIDER: "groq",
+      AI_FALLBACK_ENABLED: "true",
+      GROQ_API_KEY: "groq-key",
+      OLLAMA_API_KEY: "ollama-key",
+    });
+
+    await expect(new OllamaChatClient(env, { fetch: fetchMock }).chat(
+      "prompt", "system", undefined, controller.signal,
+    )).rejects.toThrow("job canceled");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("Groq JSON generation recovery", () => {
@@ -64,7 +127,7 @@ describe("Groq JSON generation recovery", () => {
   function failure(message = "Failed to generate JSON. Please adjust your prompt.") {
     return Response.json({ error: { message, code: "json_validate_failed" } }, { status: 400 });
   }
-  it("recovers once using JSON object mode and retains the schema in instructions", async () => {
+  it("recovers once using unconstrained text mode and retains the schema in instructions", async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(failure())
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: '{"moments":[]}' } }] }));
@@ -74,9 +137,16 @@ describe("Groq JSON generation recovery", () => {
     const second = JSON.parse(String(fetchMock.mock.calls[1]![1]!.body));
     expect(first.response_format.type).toBe("json_schema");
     expect(first.max_completion_tokens).toBe(1800);
-    expect(second.response_format).toEqual({ type: "json_object" });
+    expect(second.response_format).toBeUndefined();
     expect(second.messages[0].content).toContain(JSON.stringify(schema.schema));
     expect(second.messages[1].content).toBe("Select clips");
+  });
+  it("recovers when Groq reports that generated JSON missed the schema", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(failure("Generated JSON does not match the expected schema. Error: minItems: got 0, want 8"))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: '{"moments":[]}' } }] }));
+    await expect(client(fetchMock).chat("Select clips", "Return JSON", schema)).resolves.toBe('{"moments":[]}');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
   it("stops after a second generation failure", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => failure());

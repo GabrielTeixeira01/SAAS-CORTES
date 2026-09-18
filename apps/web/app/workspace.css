@@ -1,0 +1,79 @@
+/* Shared workspace surfaces and accessible controls. */
+.app-shell {
+  --panel-soft: #181b23;
+  --panel-raised: #20242e;
+  --line: #333947;
+  --muted: #a9b1c1;
+  --text: #f2f4f8;
+  --accent: #efd078;
+  --danger: #ff8b98;
+}
+.app-main, .studio-preview, .studio-controls { min-width: 0; }
+.app-shell :is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.app-shell :is(input, select, textarea) { color-scheme: dark; }
+.clip-studio { background: #11151d; border-color: var(--line); box-shadow: 0 28px 100px #0009; }
+.studio-header { position: sticky; top: 0; z-index: 5; background: #151923; padding: 18px 24px; }
+.studio-header > div { min-width: 0; }
+.studio-header h2 { font-family: var(--font-body); font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
+.studio-header > button { flex-shrink: 0; }
+.studio-layout { grid-template-columns: minmax(0, 1fr) minmax(300px, 370px); }
+.studio-controls { background: #151923; }
+.studio-controls .editor-heading { flex-wrap: wrap; gap: 12px; }
+.studio-controls .editor-heading-actions { flex-wrap: wrap; }
+.studio-controls :is(label, legend) { color: #c9d0df !important; font-size: 12px !important; line-height: 1.6; }
+.studio-controls label { min-width: 0; }
+.studio-controls :is(select, input[type=number], input[type=text]) {
+  display: block; width: 100%; min-width: 0; min-height: 40px; margin-top: 6px;
+  padding: 8px 10px !important; border: 1px solid #394152 !important;
+  border-radius: 8px !important; background: #0e121a !important; color: #f2f4f8 !important; font-size: 13px;
+}
+.studio-controls :is(input[type=range], input[type=checkbox]) { accent-color: var(--accent); }
+.studio-controls input[type=range] { min-height: 28px; }
+.studio-controls input[type=color] { min-height: 36px; }
+.studio-controls :is(.studio-effects, .clip-music-editor, .clip-caption-editor) { margin-block: 20px; }
+.studio-effects { background: #11151d; padding: 14px; }
+.studio-effects legend { padding-inline: 6px; }
+.studio-note { color: #aeb7c8; }
+.studio-transport { padding: 10px; background: #181d27; border: 1px solid var(--line); border-radius: 10px; gap: 8px; }
+.studio-transport :is(button, select) { min-height: 36px; background: #252d3b; border-color: #414b5f; }
+.studio-transport button:hover:not(:disabled) { background: #343f51; }
+.studio-transport output { white-space: nowrap; color: var(--accent); }
+.studio-transcript { color: #e1e5ed; padding: 14px; background: #181d27; border: 1px solid var(--line); border-radius: 10px; }
+.studio-transcript button { line-height: 1.8; }
+.video-picker-dialog .studio-header { margin: -24px -24px 0; }
+.picker-video-card { background: #161b25; border-color: #343b49; }
+.picker-video-card > strong { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; padding: 6px 12px; }
+.picker-video-card > small { color: #aab3c4; padding-inline: 12px; font-size: 11px; }
+.picker-card-actions { background: #1c2230; color: #d7dce6; }
+.projects-section .projects-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 22px; align-items: start; }
+.saved-video-card .saved-video-name h3 { font-family: var(--font-body); font-size: 13px; line-height: 1.55; }
+.saved-video-card > p { color: #aab3c4; font-size: 11px; line-height: 1.7; }
+.saved-video-actions { min-height: 44px; }
+.saved-video-card .saved-video-expiration { display: inline-block; }
+@media (min-width: 1100px) {
+  .studio-preview { position: sticky; top: 91px; align-self: start; }
+}
+@media (max-width: 900px) {
+  .studio-layout { grid-template-columns: minmax(0, 1fr); }
+  .studio-controls { border-left: 0; border-top: 1px solid var(--line); }
+  .studio-header { padding: 14px 16px; }
+  .studio-header h2 { font-size: 15px; }
+  .studio-screen { height: 42dvh; }
+}
+@media (max-width: 720px) {
+  .video-picker-dialog .studio-header { margin: -12px -12px 0; }
+  .app-shell .mobile-app-nav { display: flex; overflow-x: auto; gap: 6px; }
+  .app-shell .mobile-app-nav > button { flex: 1 0 64px; min-height: 48px; }
+  .projects-section .projects-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .studio-transport output { order: -1; flex-basis: 100%; }
+}
+@media (max-width: 420px) {
+  .projects-section .projects-grid, .picker-video-grid { grid-template-columns: minmax(0, 1fr); }
+  .studio-header { flex-wrap: wrap; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .app-shell *::before, .app-shell *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}

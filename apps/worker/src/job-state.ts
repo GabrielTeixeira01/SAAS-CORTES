@@ -107,7 +107,7 @@ export class JobExecutionGuard {
   constructor(
     readonly processingJobId: string,
     readonly expectedAttempt: number,
-    private readonly intervalMs = 10_000,
+    private intervalMs = 10_000,
   ) {}
 
   get signal(): AbortSignal {
@@ -116,13 +116,38 @@ export class JobExecutionGuard {
 
   async start(): Promise<void> {
     await this.pulse();
-    this.timer = setInterval(() => void this.poll(), this.intervalMs);
-    this.timer.unref();
+    this.restartTimer();
+  }
+
+  /**
+   * Poll more frequently around costly remote operations. The returned cleanup
+   * restores the previous cadence and makes scoped use safe with try/finally.
+   */
+  usePollingInterval(intervalMs: number): () => void {
+    if (!Number.isFinite(intervalMs) || intervalMs < 250) {
+      throw new RangeError("Polling interval must be at least 250ms");
+    }
+    const previous = this.intervalMs;
+    this.intervalMs = Math.round(intervalMs);
+    if (this.timer) this.restartTimer();
+    let restored = false;
+    return () => {
+      if (restored) return;
+      restored = true;
+      this.intervalMs = previous;
+      if (this.timer) this.restartTimer();
+    };
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+  }
+
+  private restartTimer(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = setInterval(() => void this.poll(), this.intervalMs);
+    this.timer.unref();
   }
 
   throwIfAborted(): void {

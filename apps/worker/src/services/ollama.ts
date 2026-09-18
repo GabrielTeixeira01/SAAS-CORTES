@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { createHash } from "node:crypto";
+import { getAiCooldown, setAiCooldown } from "@clipforge/queue";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WorkerEnv } from "../env.js";
 import { PipelineError } from "../errors.js";
@@ -34,6 +36,7 @@ interface ChatConfig {
 }
 
 export interface StructuredOutput {
+  textOnly?: boolean;
   name: string;
   schema: Record<string, unknown>;
   maxCompletionTokens?: number;
@@ -43,6 +46,16 @@ export interface OllamaClientDependencies {
   fetch?: typeof fetch;
   sleep?: (milliseconds: number) => Promise<void>;
   random?: () => number;
+  cooldown?: { get(key: string): Promise<number>; set(key: string, until: number): Promise<void> };
+}
+
+const cooldowns = new Map<string, number>();
+
+export function parseRetryDuration(value: string): number | null {
+  const parts = [...value.trim().matchAll(/(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)/g)];
+  if (!parts.length || value.replace(/(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)/g, "").trim()) return null;
+  const units: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+  return Math.ceil(parts.reduce((sum, part) => sum + Number(part[1]) * units[part[2]!]!, 0)) + 250;
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -59,12 +72,9 @@ function retryAfterMilliseconds(response: Response, message?: string): number | 
   }
 
   const reset = response.headers.get("x-ratelimit-reset-tokens");
-  const waitText = reset ?? message?.match(/try again in\s+([\d.]+\s*(?:ms|s))/i)?.[1];
-  const waitMatch = waitText?.trim().match(/^([\d.]+)\s*(ms|s)$/i);
-  if (!waitMatch) return null;
-  const value = Number(waitMatch[1]);
-  if (!Number.isFinite(value) || value < 0) return null;
-  return Math.ceil(value * (waitMatch[2]!.toLowerCase() === "s" ? 1_000 : 1)) + 250;
+  const waitText = message?.match(/try again in\s+((?:\d+(?:\.\d+)?\s*(?:ms|s|m|h|d))+)/i)?.[1];
+  const durations = [reset, waitText].flatMap((value) => value ? [parseRetryDuration(value.toLowerCase())] : []).filter((value): value is number => value !== null);
+  return durations.length ? Math.max(...durations) : null;
 }
 
 async function responseError(response: Response): Promise<string> {
@@ -115,6 +125,7 @@ export class OllamaChatClient {
   private readonly fetchImplementation: typeof fetch;
   private readonly sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
   private readonly random: () => number;
+  private readonly cooldown: NonNullable<OllamaClientDependencies["cooldown"]>;
 
   constructor(env: WorkerEnv, dependencies: OllamaClientDependencies = {}) {
     const primary = endpointFromEnv(env, env.AI_PROVIDER);
@@ -138,6 +149,21 @@ export class OllamaChatClient {
       dependencies.sleep ??
       ((milliseconds, signal) => delay(milliseconds, undefined, { signal }));
     this.random = dependencies.random ?? Math.random;
+    // Tests use isolated state. Production shares cooldowns through Redis.
+    const local = dependencies.fetch ? new Map<string, number>() : cooldowns;
+    this.cooldown = dependencies.cooldown ?? {
+      get: async (key) => {
+        const cached = local.get(key) ?? 0;
+        if (dependencies.fetch || !env.REDIS_URL) return cached;
+        return Math.max(cached, await getAiCooldown(key).catch(() => 0));
+      },
+      set: async (key, until) => {
+        local.set(key, Math.max(local.get(key) ?? 0, until));
+        if (!dependencies.fetch && env.REDIS_URL) await setAiCooldown(key, until).catch(() => {
+          console.warn(JSON.stringify({ event: "ai_cooldown_storage_unavailable" }));
+        });
+      },
+    };
   }
 
   async chat(
@@ -193,9 +219,15 @@ export class OllamaChatClient {
     let maximumAttempts = this.config.maxRetries + 1;
     const providerName = endpoint.provider === "groq" ? "Groq" : "Ollama";
     const errorPrefix = endpoint.provider.toUpperCase();
+    const cooldownKey = createHash("sha256").update(`${endpoint.apiUrl}:${endpoint.model}:${endpoint.apiKey}`).digest("hex");
 
     for (let attempt = 0; attempt < maximumAttempts; attempt += 1) {
       signal?.throwIfAborted();
+      const until = await this.cooldown.get(cooldownKey);
+      if (until > Date.now()) throw new PipelineError("AI_PROVIDER_COOLDOWN",
+        `${providerName}: cota temporariamente indisponível. Tente após ${new Date(until).toISOString()}.`, false);
+      const started = Date.now();
+      let httpStatus: number | undefined;
       const controller = new AbortController();
       const timeout = setTimeout(
         () => controller.abort(),
@@ -232,16 +264,16 @@ export class OllamaChatClient {
                     ...(structuredOutput?.maxCompletionTokens
                       ? { max_completion_tokens: structuredOutput.maxCompletionTokens }
                       : {}),
-                    response_format: structuredOutput && !recoveringJson
-                      ? {
+                    ...(structuredOutput && !structuredOutput.textOnly && !recoveringJson
+                      ? { response_format: {
                           type: "json_schema",
                           json_schema: {
                             name: structuredOutput.name,
                             strict: true,
                             schema: structuredOutput.schema,
                           },
-                        }
-                      : { type: "json_object" },
+                        } }
+                      : {}),
                   }
                 : {
                     model: endpoint.model,
@@ -259,17 +291,25 @@ export class OllamaChatClient {
           },
         );
 
+        httpStatus = response.status;
         if (!response.ok) {
           const message = await responseError(response);
           // One bounded recovery for generation failures, not for arbitrary 400s.
           // Consumers still validate the complete application contract.
           if (endpoint.provider === "groq" && response.status === 400 &&
-              !recoveringJson && /failed to generate json/i.test(message)) {
+              !recoveringJson &&
+              /failed to (?:generate|validate) json|generated json does not match/i.test(message)) {
             recoveringJson = true;
             maximumAttempts += 1;
             continue;
           }
           retryAfter = retryAfterMilliseconds(response, message);
+          if (response.status === 429 && (retryAfter === null || retryAfter > 5000 || /tokens per day|\bTPD\b/i.test(message))) {
+            const blockedUntil = Date.now() + (retryAfter ?? 60_000);
+            await this.cooldown.set(cooldownKey, blockedUntil);
+            throw new PipelineError("AI_PROVIDER_COOLDOWN",
+              `${providerName}: cota esgotada. Tente após ${new Date(blockedUntil).toISOString()}.`, false);
+          }
           if (!isRetryableStatus(response.status)) {
             throw new PipelineError(
               `${errorPrefix}_REQUEST_REJECTED`,
@@ -293,6 +333,8 @@ export class OllamaChatClient {
         lastError = error;
       } finally {
         clearTimeout(timeout);
+        console.info(JSON.stringify({ event: "ai_request_timing", provider: endpoint.provider,
+          model: endpoint.model, elapsedMs: Date.now() - started, status: httpStatus ?? "network_error" }));
       }
 
       if (attempt + 1 < maximumAttempts) {

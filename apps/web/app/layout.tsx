@@ -7,6 +7,7 @@ import { Providers } from "@/components/providers";
 
 import "./globals.css";
 import "./modern.css";
+import "./workspace.css";
 
 export const metadata: Metadata = {
   title: "ClipForge AI — transforme vídeos longos em cortes virais",

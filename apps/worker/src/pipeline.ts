@@ -35,9 +35,11 @@ import {
   normalizeWhisperResponse,
   wordsForClip,
   type TimedTranscript,
+  type ViralMoment,
   VideoTools,
 } from "@clipforge/video";
 import { AiServices } from "./ai.js";
+import { analysisFingerprint, readAnalysisCheckpoint } from "./services/analysis-checkpoint.js";
 import { RenderPool } from "./resources.js";
 import { PipelineTimings } from "./performance.js";
 import { trackFaces } from "./services/reframe.js";
@@ -485,7 +487,7 @@ async function prepareClips(input: {
     where: { processingJobId: input.data.jobId },
     orderBy: { ordinal: "asc" },
   });
-  if (existing.length === input.data.requestedClipCount) {
+  if (existing.length > 0) {
     await input.reporter.report(
       {
         percent: 58,
@@ -507,12 +509,32 @@ async function prepareClips(input: {
     },
     true,
   );
-  const moments = await input.dependencies.ai.selectViralMoments({
-    signal: input.execution.signal,
-    transcript: input.transcript,
-    durationSeconds: input.durationSeconds,
-    count: input.data.requestedClipCount,
-  });
+  const fingerprint = analysisFingerprint(input.transcript, input.durationSeconds, input.data.requestedClipCount);
+  const savedJob = await prisma.processingJob.findUniqueOrThrow({ where: { id: input.data.jobId }, select: { result: true } });
+  // Remote AI calls may spend provider tokens until their HTTP request is
+  // aborted. Poll cancellation aggressively only during this paid stage.
+  const restorePolling = input.execution.usePollingInterval(1_000);
+  let moments: ViralMoment[];
+  try {
+    await input.execution.checkpoint();
+    moments = await input.dependencies.ai.selectViralMoments({
+      initialCandidates: readAnalysisCheckpoint(savedJob.result, fingerprint, input.durationSeconds),
+      onCheckpoint: async (candidates) => {
+        await input.execution.checkpoint();
+        const saved = await prisma.processingJob.updateMany({
+          where: { id: input.data.jobId, status: "ACTIVE", canceledAt: null, attempt: input.execution.expectedAttempt },
+          data: { result: toJsonValue({ analysis: { fingerprint, candidates } }) },
+        });
+        if (saved.count !== 1) throw new PipelineError("JOB_CLAIM_FAILED", "Analysis checkpoint lost job ownership", true);
+      },
+      signal: input.execution.signal,
+      transcript: input.transcript,
+      durationSeconds: input.durationSeconds,
+      count: input.data.requestedClipCount,
+    });
+  } finally {
+    restorePolling();
+  }
 
   await input.reporter.report(
     {
@@ -783,6 +805,7 @@ export class VideoPipeline {
       let renderProgressWrites = Promise.resolve();
       const parsedReframe = reframeSchema.safeParse(currentRenderSettings.reframe ?? {});
       const reframe = parsedReframe.success ? parsedReframe.data : reframeSchema.parse({});
+      let detectedTrack: { time: number; x: number; y: number }[] = [];
       await this.renders.run(async () => {
         let cropPoints = reframe.mode === "MANUAL" ? [{ time: 0, x: reframe.x, y: reframe.y }] : [];
         if (reframe.mode === "AUTO") {
@@ -796,6 +819,7 @@ export class VideoPipeline {
               reason: error instanceof Error ? error.message.slice(0, 200) : "Tracking failed" }));
           }
         }
+        detectedTrack = cropPoints;
         await this.dependencies.videoTools.renderVerticalClip({
         inputPath: context.sourcePath,
         outputPath,
@@ -912,6 +936,7 @@ export class VideoPipeline {
         },
         data: {
           status: "READY",
+          cropTrack: toJsonValue({ startMs: clip.startMs, points: detectedTrack }),
           outputStorageKey: outputKey,
           subtitleStorageKey: subtitleKey,
           outputMimeType: "video/mp4",
@@ -1236,7 +1261,7 @@ export class VideoPipeline {
       const completed = await completeProcessingJobConditionally({
         processingJobId: data.jobId,
         videoId: data.videoId,
-        progressDetail: "Processamento concluído",
+        progressDetail: `Processamento concluído: ${completedClips.length} de até ${data.requestedClipCount} clipes selecionados pela IA`,
         result,
         expectedAttempt,
       });
@@ -1252,7 +1277,7 @@ export class VideoPipeline {
         .updateProgress({
           percent: 100,
           stage: "COMPLETED",
-          message: "Processamento concluído",
+          message: `Processamento concluído: ${completedClips.length} de até ${data.requestedClipCount} clipes selecionados pela IA`,
         })
         .catch(() => undefined);
       succeeded = true;

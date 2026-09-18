@@ -5646,6 +5646,7 @@ button.auth-notice {
 }
 
 .saved-video-card {
+  width: 100%;
   min-width: 0;
   cursor: pointer;
   outline: none;
@@ -5739,7 +5740,7 @@ button.auth-notice {
   min-height: 38px;
   align-items: center;
   justify-content: center;
-  gap: 15px;
+  gap: clamp(10px, 4vw, 15px);
   color: #d5d5dc;
 }
 
@@ -5795,6 +5796,7 @@ button.auth-notice {
 .saved-video-name {
   display: flex;
   width: 100%;
+  min-width: 0;
   align-items: flex-start;
   gap: 6px;
   padding: 0;
@@ -5806,6 +5808,7 @@ button.auth-notice {
 }
 
 .saved-video-name h3 {
+  min-width: 0;
   flex: 1;
 }
 .saved-video-name svg {
@@ -5877,6 +5880,8 @@ button.auth-notice {
   margin: 7px 0 0;
   color: #6f6f7d;
   font-size: 9px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .saved-video-card .saved-video-expiration {
@@ -13615,6 +13620,35 @@ select:focus-visible {
 .saved-video-actions,
 .opus-clip-actions {
   border-top-color: var(--line);
+}
+
+/* Keep project metadata inside the card at every responsive width. */
+.saved-video-card .saved-video-actions {
+  padding-inline: 10px;
+}
+
+.saved-video-card .saved-video-name,
+.saved-video-card .saved-video-name-editor {
+  box-sizing: border-box;
+  padding-inline: 10px;
+}
+
+.saved-video-card .saved-video-name h3,
+.saved-video-card > h3 {
+  display: block;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
+.saved-video-card > p {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 7px 0 0;
+  padding: 0 10px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .delete-project-btn:hover {

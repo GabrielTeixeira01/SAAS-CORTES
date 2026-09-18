@@ -278,6 +278,7 @@ function normalizeClip(clip: ApiClip): Clip {
     backgroundMusic: clip.backgroundMusic ?? null,
     effects: clip.effects,
     reframe: clip.reframe,
+    cropTrack: clip.cropTrack,
   };
 }
 

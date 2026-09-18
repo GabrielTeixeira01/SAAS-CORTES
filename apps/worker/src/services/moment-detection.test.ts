@@ -8,7 +8,7 @@ const transcript: TimedTranscript = {
   duration: 500,
   text: "TranscriÃ§Ã£o para teste",
   words: [{ word: "Teste", start: 0, end: 0.5 }],
-  segments: [{ text: "Teste", start: 0, end: 0.5 }],
+  segments: [{ text: "Teste", start: 0, end: 500 }],
 };
 
 const moments = Array.from({ length: 5 }, (_, index) => ({
@@ -34,6 +34,38 @@ function testEnv() {
 }
 
 describe("Ollama moment detection", () => {
+  it("resumes a complete saved selection without calling the provider", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+    const initialCandidates = moments.map((moment) => ({
+      startTimestamp: moment.start_timestamp, endTimestamp: moment.end_timestamp,
+      score: moment.score, title: moment.title, hook: moment.hook, justification: moment.justification,
+    }));
+    await expect(service.selectViralMoments({ transcript, durationSeconds: 500, count: 5, initialCandidates })).resolves.toHaveLength(5);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("runs two windows concurrently and never exceeds that limit", async () => {
+    let active = 0;
+    let peak = 0;
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, request) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      const prompt = JSON.parse(String(request?.body)).messages[1].content as string;
+      const time = /<transcript>\s*\[(\d+):(\d+):([\d.]+)/.exec(prompt)!;
+      const start = Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]);
+      return Response.json({ message: { content: JSON.stringify({ moments: [{
+        ...moments[0], start_timestamp: start, end_timestamp: start + 35,
+      }] }) } });
+    });
+    const segments = Array.from({ length: 180 }, (_, i) => ({ start: i * 10, end: i * 10 + 10, text: "Speech." }));
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+    const result = await service.selectViralMoments({ transcript: { text: "", words: [], segments }, durationSeconds: 1800, count: 5 });
+    expect(peak).toBe(2);
+    expect(result.length).toBeGreaterThan(0);
+    expect(result.length).toBeLessThan(5);
+  });
   it("analyzes long videos in bounded windows and ranks candidates globally", async () => {
     const segments = Array.from({ length: 180 }, (_, i) => ({ start: i * 10, end: (i + 1) * 10, text: `Speech ${i}.` }));
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, request) => {
@@ -41,9 +73,9 @@ describe("Ollama moment detection", () => {
       const prompt = body.messages[1].content as string;
       const time = /<transcript>\s*\[(\d+):(\d+):([\d.]+)/.exec(prompt);
       const start = Number(time?.[1]) * 3600 + Number(time?.[2]) * 60 + Number(time?.[3]);
-      const count = Number(/Select exactly (\d+)/.exec(prompt)?.[1]);
+      const count = Number(/Select (?:exactly|up to) (\d+)/.exec(prompt)?.[1]);
       return Response.json({ message: { content: JSON.stringify({ moments: Array.from({ length: count }, (_, i) => ({
-        start_timestamp: start + i * 45, end_timestamp: start + (i + 1) * 45,
+        start_timestamp: start + i * 35, end_timestamp: start + (i + 1) * 35,
         score: 90 - i, title: "Candidate", hook: "Speech", justification: "Complete standalone idea.",
       })) }) } });
     });
@@ -84,7 +116,74 @@ describe("Ollama moment detection", () => {
     expect(body.messages[1].content).toContain("Required JSON shape");
   });
 
-  it("retries rate limits and honors Retry-After", async () => {
+  it("regenerates when the provider returns an empty moments array", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({
+        message: { role: "assistant", content: JSON.stringify({ moments: [] }) },
+      }))
+      .mockResolvedValueOnce(successResponse());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+
+    await expect(service.selectViralMoments({
+      transcript,
+      durationSeconds: 500,
+      count: 5,
+    })).resolves.toHaveLength(5);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"returnedMoments":0'));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('"moments":[]'));
+    warn.mockRestore();
+  });
+
+  it("returns partial candidates after the two-round budget", async () => {
+    let call = 0;
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const starts = call++ === 0 ? [0, 100] : call === 2 ? [200, 300] : [400];
+      return Response.json({ message: { content: JSON.stringify({
+        moments: starts.map((start, index) => ({
+          start_timestamp: start,
+          end_timestamp: start + 45,
+          score: 90 - index,
+          title: `Candidate ${start}`,
+          hook: "Teste",
+          justification: "Complete standalone candidate for the requested clip.",
+        })),
+      }) } });
+    });
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+
+    await expect(service.selectViralMoments({ transcript, durationSeconds: 500, count: 5 }))
+      .resolves.toHaveLength(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not invent clips when generation remains unavailable", async () => {
+    const segments = Array.from({ length: 60 }, (_, index) => ({
+      start: index * 5,
+      end: (index + 1) * 5,
+      text: `Speech ${index}.`,
+    }));
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({ error: "Failed to generate JSON" }, { status: 400 }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const service = new OllamaMomentDetectionService(loadWorkerEnv({
+      OLLAMA_API_KEY: "test-key",
+      OLLAMA_MAX_RETRIES: "0",
+    }), { fetch: fetchMock });
+
+    await expect(service.selectViralMoments({
+      transcript: { text: "", words: [], segments },
+      durationSeconds: 300,
+      count: 5,
+    })).rejects.toMatchObject({ code: "INVALID_VIRAL_ANALYSIS", retryable: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  it("leaves transport retries disabled and recovers in the next collection round", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -109,7 +208,7 @@ describe("Ollama moment detection", () => {
       }),
     ).resolves.toHaveLength(5);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(sleep).toHaveBeenCalledWith(250);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it("does not retry authentication failures", async () => {
@@ -179,19 +278,8 @@ describe("Groq moment detection", () => {
       model: "openai/gpt-oss-20b",
       reasoning_effort: "low",
       reasoning_format: "hidden",
-      max_completion_tokens: 1300,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "viral_moments",
-          strict: true,
-          schema: {
-            properties: {
-              moments: { minItems: 5, maxItems: 5 },
-            },
-          },
-        },
-      },
+      max_completion_tokens: 1660,
+
     });
   });
 

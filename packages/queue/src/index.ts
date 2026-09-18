@@ -67,6 +67,18 @@ function getProducerConnection(): Redis {
   return producerConnection;
 }
 
+/** Shared provider cooldown survives worker restarts; keys contain only hashes. */
+export async function getAiCooldown(key: string): Promise<number> {
+  return Number(await getProducerConnection().get(`ai:cooldown:${key}`)) || 0;
+}
+
+export async function setAiCooldown(key: string, until: number): Promise<void> {
+  await getProducerConnection().eval(
+    "local old = tonumber(redis.call('GET', KEYS[1]) or '0'); local next = tonumber(ARGV[1]); if next > old then redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); end; return 1",
+    1, `ai:cooldown:${key}`, String(until), String(Math.max(1, until - Date.now())),
+  );
+}
+
 export function getVideoQueue(): Queue<
   VideoQueueJobData,
   unknown,

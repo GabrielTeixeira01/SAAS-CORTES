@@ -36,7 +36,7 @@ def track(request):
                 x, y, w, h = map(float, max(faces, key=score))
                 cx, cy = (x + w / 2) / thumb.shape[1], (y + h / 2) / thumb.shape[0]
                 previous_center = (cx, cy)
-                scale = max(request["width"] / width, request["height"] / height)
+                scale = 1.1 * max(request["width"] / width, request["height"] / height)
                 overflow_x = width * scale - request["width"]
                 overflow_y = height * scale - request["height"]
                 target_x = 0.5 if overflow_x < 1 else (cx * width * scale - request["width"] / 2) / overflow_x

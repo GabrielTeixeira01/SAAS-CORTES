@@ -51,6 +51,7 @@ import type {
 import { BillingPanel } from "./billing-panel";
 import { CaptionPresetPicker } from "./caption-preset-picker";
 import { ClipCard } from "./clip-card";
+import { EditorVideoPicker } from "./editor-video-picker";
 import { GenerationDemo } from "./generation-demo";
 import { MusicPicker } from "./music-picker";
 import { ProcessingStatus } from "./processing-status";
@@ -291,6 +292,7 @@ export function Dashboard() {
   const [loadingMoreClips, setLoadingMoreClips] = useState(false);
   const [clipStatusFilter, setClipStatusFilter] = useState("");
   const [editingClipId, setEditingClipId] = useState<string>();
+  const [editorPickerOpen, setEditorPickerOpen] = useState(false);
   const [sourceUrl, setSourceUrl] = useState<string>();
   const [durationMs, setDurationMs] = useState(0);
   const [inputDurationMs, setInputDurationMs] = useState(0);
@@ -1405,6 +1407,11 @@ export function Dashboard() {
     void loadProjectsLibrary();
   }
 
+  function openVideoEditor() {
+    if (!requireSignedIn()) return;
+    setEditorPickerOpen(true);
+  }
+
   function openGenerator() {
     if (!requireSignedIn()) return;
     if (ready) {
@@ -1534,6 +1541,7 @@ export function Dashboard() {
 
   return (
     <div className="app-shell">
+      {editorPickerOpen ? <EditorVideoPicker api={api} onClose={() => setEditorPickerOpen(false)} /> : null}
       <header className="app-sidebar" aria-label="Barra de navegação superior">
         <button
           className="sidebar-brand"
@@ -1587,6 +1595,11 @@ export function Dashboard() {
             <Film size={20} />
             <span>Meus projetos</span>
           </button>
+          <button type="button" className={editingClipId && activeTab === "create" ? "active" : ""}
+            onClick={openVideoEditor} title="Edição completa dos vídeos gerados">
+            <Scissors size={20} />
+            <span>Editor de vídeo</span>
+          </button>
         </nav>
         <div className="opus-planbar">
           <div className="opus-credit-actions">
@@ -1636,6 +1649,11 @@ export function Dashboard() {
           >
             <Film size={18} />
             <span>Projetos</span>
+          </button>
+          <button type="button" className={editingClipId && activeTab === "create" ? "active" : ""}
+            onClick={openVideoEditor} title="Edição completa dos vídeos gerados">
+            <Scissors size={18} />
+            <span>Editor</span>
           </button>
           <button
             className="mobile-credit-button"
@@ -2100,7 +2118,7 @@ export function Dashboard() {
               <span className="landing-hero-eyebrow">
                 FERRAMENTA DE RECORTE DE VÍDEO COM IA
               </span>
-              <h1>1 vídeo longo, 12 clipes prontos.</h1>
+              <h1>1 vídeo longo, os melhores clipes prontos.</h1>
               <p>
                 A ClipForge transforma vídeos longos nos melhores cortes
                 verticais, com legendas, reenquadramento e potencial viral —

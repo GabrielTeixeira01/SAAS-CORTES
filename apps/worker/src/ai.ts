@@ -49,6 +49,8 @@ export class AiServices {
     transcript: TimedTranscript;
     durationSeconds: number;
     count: number;
+    initialCandidates?: ViralMoment[];
+    onCheckpoint?: (candidates: ViralMoment[]) => Promise<void>;
   }): Promise<ViralMoment[]> {
     return await this.momentDetection.selectViralMoments(input);
   }

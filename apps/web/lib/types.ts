@@ -133,6 +133,7 @@ export type Clip = {
   backgroundMusic?: BackgroundMusic | null;
   effects?: VideoEffects;
   reframe?: Reframe;
+  cropTrack?: { startMs: number; points: { time: number; x: number; y: number }[] } | null;
 };
 
 export type MusicUploadTicket = {

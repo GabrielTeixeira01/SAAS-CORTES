@@ -147,6 +147,7 @@ export function presentClip(clip: Clip) {
     backgroundMusic: renderSettings?.backgroundMusic ?? null,
     effects: effectsResult.success ? effectsResult.data : DEFAULT_VIDEO_EFFECTS,
     reframe: reframeResult.success ? reframeResult.data : reframeSchema.parse({}),
+    cropTrack: clip.cropTrack,
     failure:
       clip.failureCode || clip.failureMessage
         ? {

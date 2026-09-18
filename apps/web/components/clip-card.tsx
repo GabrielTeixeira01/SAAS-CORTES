@@ -33,6 +33,8 @@ import type {
 import { CaptionPresetPicker } from "./caption-preset-picker";
 import { MusicPicker } from "./music-picker";
 import { ReframeEditor } from "./reframe-editor";
+import { ClipStudio } from "./clip-studio";
+import { defaultVideoEffects, type VideoEffects } from "@/lib/types";
 
 const defaultStyle: SubtitleStyle = {
   fontFamily: "Montserrat Black",
@@ -85,6 +87,7 @@ function formatAspectRatio(width: number, height: number): string {
 
 export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUpdated }: Props) {
   const [startMs, setStartMs] = useState(clip.startMs);
+  const [effects, setEffects] = useState<VideoEffects>(clip.effects ?? defaultVideoEffects);
   const [reframe, setReframe] = useState<Reframe>(clip.reframe ?? { mode: "CENTER", x: 0.5, y: 0.5 });
   const [endMs, setEndMs] = useState(clip.endMs);
   const [style, setStyle] = useState<SubtitleStyle>({ ...defaultStyle, ...clip.subtitleStyle });
@@ -107,7 +110,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const maxDuration = Math.max(durationMs, clip.endMs, 1);
   const duration = endMs - startMs;
-  const validRange = duration >= 5_000 && duration <= 180_000 && endMs <= maxDuration;
+  const validRange = Number.isFinite(startMs) && Number.isFinite(endMs) && startMs >= 0 && duration >= 5_000 && duration <= 180_000 && endMs <= maxDuration;
   const outputWidth = clip.output?.width ?? 1080;
   const outputHeight = clip.output?.height ?? 1920;
   const outputAspect = formatAspectRatio(outputWidth, outputHeight);
@@ -166,8 +169,9 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
     };
   }, [moreMenuOpen, shareMenuOpen]);
 
-  async function exportClip() {
+  async function exportClip(splitMs?: number) {
     if (!validRange) return;
+    if (splitMs !== undefined && (splitMs - startMs < 5000 || endMs - splitMs < 5000)) return;
     setMusicPreviewStopSignal((current) => current + 1);
     setBusy("export");
     setMessage("Salvando ajustes…");
@@ -200,24 +204,29 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
         reframe,
         backgroundMusic: resolvedMusic,
         captions,
+        effects,
       });
-      const job = await api.exportClip(clip.id);
+      const ids = splitMs === undefined ? [clip.id] : await api.splitClip(clip.id, splitMs)
+        .then(({ left, right }) => [left.id, right.id]);
+      const jobs = [];
+      for (const id of ids) jobs.push(await api.exportClip(id));
       setMessage("Renderizando uma nova versão…");
 
       for (let attempt = 0; attempt < 180; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 2_000));
-        const current = await api.getJob(job.id);
-        if (isJobComplete(current.status)) {
+        const currents = await Promise.all(jobs.map(job => api.getJob(job.id)));
+        if (currents.every(current => isJobComplete(current.status))) {
           setPreviewUrl(undefined);
           setMessage(resolvedMusic ? "Nova versão pronta com música." : "Nova versão pronta.");
           await onUpdated();
           onEditingChange(false);
           return;
         }
-        if (isJobFailed(current.status)) {
-          throw new Error(current.errorMessage ?? "A nova renderização falhou.");
+        const failed = currents.find(current => isJobFailed(current.status) || current.status === "CANCELED");
+        if (failed) {
+          throw new Error(failed.errorMessage ?? "A nova renderização falhou ou foi cancelada.");
         }
-        setMessage(`Renderizando… ${current.progress}%`);
+        setMessage(`Renderizando… ${Math.round(currents.reduce((sum, current) => sum + current.progress, 0) / currents.length)}%`);
       }
 
       throw new Error("A exportação continua em segundo plano. Atualize em alguns minutos.");
@@ -315,6 +324,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
   }
 
   function restoreAdjustments() {
+    setEffects(clip.effects ?? defaultVideoEffects);
     setReframe(clip.reframe ?? { mode: "CENTER", x: 0.5, y: 0.5 });
     setStartMs(clip.startMs);
     setEndMs(clip.endMs);
@@ -560,7 +570,13 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
       {message ? <p className="opus-clip-message">{message}</p> : null}
 
       {editing ? (
+        <ClipStudio api={api} clip={clip} startMs={startMs} endMs={endMs} maxDuration={maxDuration}
+          reframe={reframe} effects={effects} captions={captions} subtitleStyle={style}
+          busy={Boolean(busy)} onStart={setStartMs} onEnd={setEndMs}
+          onSplit={position => { if (window.confirm("Dividir este clipe em duas partes e renderizar ambas com os ajustes atuais?")) void exportClip(position); }}
+          onClose={() => onEditingChange(false)}>
         <div className="opus-clip-editor">
+          <p className="studio-note">Ajustes mantidos enquanto esta página estiver aberta. Use Salvar e renderizar para aplicar ao vídeo.</p>
           <div className="editor-heading" style={{ display: "flex", justifyContent: "space-between", marginBottom: "12px" }}>
             <div className="editor-heading-title">
               <strong style={{ fontSize: "12px" }}>Editar clipe</strong>
@@ -632,7 +648,21 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
           </div>
 
           <ReframeEditor api={api} videoId={clip.videoId} startMs={startMs} endMs={endMs}
-            width={outputWidth} height={outputHeight} value={reframe} onChange={setReframe} />
+            width={outputWidth} height={outputHeight} value={reframe} onChange={setReframe} hidePreview />
+
+          <fieldset className="studio-effects"><legend>Cor e acabamento</legend>
+            <label>Filtro <select value={effects.preset} onChange={event => setEffects({ ...effects, preset: event.target.value as VideoEffects["preset"] })}>
+              <option value="NATURAL">Natural</option><option value="VIBRANT">Vibrante</option><option value="CINEMA">Cinema</option><option value="MONO">Preto e branco</option><option value="DRAMATIC">Dramático</option><option value="BRIGHT">Claro</option>
+            </select></label>
+            {([{ key: "brightness", label: "Brilho", min: -0.25, max: 0.25, step: 0.01 },
+              { key: "contrast", label: "Contraste", min: 0.5, max: 1.5, step: 0.01 },
+              { key: "saturation", label: "Saturação", min: 0, max: 2, step: 0.01 },
+              { key: "fadeInSeconds", label: "Entrada suave (s)", min: 0, max: 2, step: 0.1 },
+              { key: "fadeOutSeconds", label: "Saída suave (s)", min: 0, max: 2, step: 0.1 }] as const).map(control => <label key={control.key}>{control.label} · {effects[control.key]}
+                <input type="range" min={control.min} max={control.max} step={control.step} value={effects[control.key]} onChange={event => setEffects({ ...effects, [control.key]: Number(event.target.value) })} />
+              </label>)}
+            <label><input type="checkbox" checked={effects.vignette} onChange={event => setEffects({ ...effects, vignette: event.target.checked })} /> Vinheta</label>
+          </fieldset>
 
           <div className="clip-caption-editor">
             <CaptionPresetPicker
@@ -723,11 +753,13 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
           </div>
 
           {!validRange ? <p className="field-error" style={{ color: "var(--danger)", fontSize: "10px" }}>O trecho precisa ter entre 5 e 180 segundos.</p> : null}
+          {message ? <p role="status" aria-live="polite">{message}</p> : null}
           <button className="button button-primary button-full" type="button" disabled={!validRange || Boolean(busy)} onClick={() => void exportClip()} style={{ marginTop: "10px" }}>
             {busy === "export" ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
             Salvar e renderizar
           </button>
         </div>
+        </ClipStudio>
       ) : null}
     </article>
   );

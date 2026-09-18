@@ -109,6 +109,7 @@ export function resolveRenderFilter(
   if (points.length > 46) throw new Error("Too many crop points");
   return [
     `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=increase`,
+    ...(points.length ? ["scale=ceil(iw*1.1/2)*2:ceil(ih*1.1/2)*2"] : []),
     `crop=${outputWidth}:${outputHeight}${points.length ? `:x='(iw-ow)*(${cropPosition(points, "x")})':y='(ih-oh)*(${cropPosition(points, "y")})'` : ""}`,
     "setsar=1",
   ].join(",");
