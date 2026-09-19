@@ -3,7 +3,7 @@ export const PLAN_CATALOG = {
     name: "Grátis",
     monthlyPrice: 0,
     annualPrice: null,
-    monthlyCredits: 30,
+    monthlyCredits: 54,
   },
   STARTER: {
     name: "Iniciante",

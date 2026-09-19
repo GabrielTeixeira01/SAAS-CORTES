@@ -1,4 +1,4 @@
-export const FREE_SIGNUP_CREDITS = 30;
+export const FREE_SIGNUP_CREDITS = 54;
 export const SECONDS_PER_CREDIT = 60;
 
 export type ProcessingWindow = {

@@ -109,19 +109,32 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
   const shareMenuRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const maxDuration = Math.max(durationMs, clip.endMs, 1);
+  const editableStartMs = clip.startMs;
+  const editableEndMs = Math.min(clip.endMs, maxDuration);
+  const editableDurationMs = Math.max(editableEndMs - editableStartMs, 1);
   const duration = endMs - startMs;
-  const validRange = Number.isFinite(startMs) && Number.isFinite(endMs) && startMs >= 0 && duration >= 5_000 && duration <= 180_000 && endMs <= maxDuration;
+  const validRange = Number.isFinite(startMs) && Number.isFinite(endMs) && startMs >= editableStartMs && duration >= 5_000 && duration <= 180_000 && endMs <= editableEndMs;
   const outputWidth = clip.output?.width ?? 1080;
   const outputHeight = clip.output?.height ?? 1920;
   const outputAspect = formatAspectRatio(outputWidth, outputHeight);
 
   const rangeFill = useMemo(
     () => ({
-      left: `${(startMs / maxDuration) * 100}%`,
-      width: `${((endMs - startMs) / maxDuration) * 100}%`,
+      left: `${((startMs - editableStartMs) / editableDurationMs) * 100}%`,
+      width: `${((endMs - startMs) / editableDurationMs) * 100}%`,
     }),
-    [endMs, maxDuration, startMs],
+    [editableDurationMs, editableStartMs, endMs, startMs],
   );
+
+  function setClippedStart(value: number) {
+    if (!Number.isFinite(value)) return;
+    setStartMs(Math.max(editableStartMs, Math.min(value, endMs - 5_000)));
+  }
+
+  function setClippedEnd(value: number) {
+    if (!Number.isFinite(value)) return;
+    setEndMs(Math.min(editableEndMs, Math.max(value, startMs + 5_000)));
+  }
 
   async function ensurePreview(showLoading = true, forceRefresh = false) {
     if (previewUrl && !forceRefresh) return previewUrl;
@@ -570,9 +583,10 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
       {message ? <p className="opus-clip-message">{message}</p> : null}
 
       {editing ? (
-        <ClipStudio api={api} clip={clip} startMs={startMs} endMs={endMs} maxDuration={maxDuration}
+        <ClipStudio api={api} clip={clip} startMs={startMs} endMs={endMs}
+          editableStartMs={editableStartMs} editableEndMs={editableEndMs}
           reframe={reframe} effects={effects} captions={captions} subtitleStyle={style}
-          busy={Boolean(busy)} onStart={setStartMs} onEnd={setEndMs}
+          busy={Boolean(busy)} onStart={setClippedStart} onEnd={setClippedEnd}
           onSplit={position => { if (window.confirm("Dividir este clipe em duas partes e renderizar ambas com os ajustes atuais?")) void exportClip(position); }}
           onClose={() => onEditingChange(false)}>
         <div className="opus-clip-editor">
@@ -605,20 +619,20 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
             <input
               aria-label="Início do clipe"
               type="range"
-              min={0}
-              max={maxDuration}
+              min={editableStartMs}
+              max={editableEndMs}
               step={100}
               value={startMs}
-              onChange={(event) => setStartMs(Math.min(Number(event.target.value), endMs - 5_000))}
+              onChange={(event) => setClippedStart(Number(event.target.value))}
             />
             <input
               aria-label="Fim do clipe"
               type="range"
-              min={0}
-              max={maxDuration}
+              min={editableStartMs}
+              max={editableEndMs}
               step={100}
               value={endMs}
-              onChange={(event) => setEndMs(Math.max(Number(event.target.value), startMs + 5_000))}
+              onChange={(event) => setClippedEnd(Number(event.target.value))}
             />
           </div>
 
@@ -628,9 +642,10 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
               <input
                 type="number"
                 min={0}
+                max={editableDurationMs / 1000}
                 step={0.1}
-                value={(startMs / 1000).toFixed(1)}
-                onChange={(event) => setStartMs(Number(event.target.value) * 1000)}
+                value={((startMs - editableStartMs) / 1000).toFixed(1)}
+                onChange={(event) => setClippedStart(editableStartMs + Number(event.target.value) * 1000)}
                 style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}
               />
             </label>
@@ -639,9 +654,10 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
               <input
                 type="number"
                 min={0}
+                max={editableDurationMs / 1000}
                 step={0.1}
-                value={(endMs / 1000).toFixed(1)}
-                onChange={(event) => setEndMs(Number(event.target.value) * 1000)}
+                value={((endMs - editableStartMs) / 1000).toFixed(1)}
+                onChange={(event) => setClippedEnd(editableStartMs + Number(event.target.value) * 1000)}
                 style={{ width: "100%", padding: "6px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--panel-soft)", color: "var(--text)" }}
               />
             </label>

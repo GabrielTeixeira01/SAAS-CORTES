@@ -338,7 +338,7 @@ export const billingRoutes: FastifyPluginAsync = async (fastify) => {
             plan: "FREE" as const,
             status: null,
             billingCycle: null,
-            monthlyCreditLimit: freePlan?.monthlyCredits ?? 30,
+            monthlyCreditLimit: freePlan?.monthlyCredits ?? 54,
             cancelAtPeriodEnd: false,
             currentPeriodEnd: null,
             nextCreditResetAt: null,

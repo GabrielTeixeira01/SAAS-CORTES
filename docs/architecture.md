@@ -62,7 +62,7 @@ Todos os acessos a projetos, vídeos, jobs e clipes são filtrados pelo propriet
 
 ## Planos e créditos
 
-O saldo é mantido em `CreditWallet` e toda alteração gera um `CreditTransaction`. Débitos, estornos e renovações usam chaves idempotentes e bloqueio transacional. O plano Grátis concede 30 créditos uma única vez no cadastro; planos pagos recebem uma nova franquia mensal, inclusive quando a cobrança é anual.
+O saldo é mantido em `CreditWallet` e toda alteração gera um `CreditTransaction`. Débitos, estornos e renovações usam chaves idempotentes e bloqueio transacional. O plano Grátis concede 54 créditos uma única vez no cadastro; planos pagos recebem uma nova franquia mensal, inclusive quando a cobrança é anual.
 
 O Stripe é a autoridade para assinaturas pagas. Checkout e Portal iniciam operações; mudanças de plano e concessões só são confirmadas por webhooks idempotentes.
 

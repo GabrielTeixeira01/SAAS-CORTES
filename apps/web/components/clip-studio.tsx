@@ -6,9 +6,9 @@ import type { CaptionSelection, CaptionWord, Clip, Reframe, SubtitleStyle, Video
 
 const time = (ms: number) => `${Math.floor(ms / 60000)}:${(ms / 1000 % 60).toFixed(1).padStart(4, "0")}`;
 
-export function ClipStudio({ api, clip, startMs, endMs, maxDuration, reframe, effects, busy,
+export function ClipStudio({ api, clip, startMs, endMs, editableStartMs, editableEndMs, reframe, effects, busy,
   captions, subtitleStyle, onStart, onEnd, onClose, onSplit, children }: {
-  api: ApiClient; clip: Clip; startMs: number; endMs: number; maxDuration: number;
+  api: ApiClient; clip: Clip; startMs: number; endMs: number; editableStartMs: number; editableEndMs: number;
   reframe: Reframe; effects: VideoEffects; busy: boolean;
   captions: CaptionSelection; subtitleStyle: SubtitleStyle;
   onStart(value: number): void; onEnd(value: number): void; onClose(): void; children: ReactNode;
@@ -44,7 +44,7 @@ export function ClipStudio({ api, clip, startMs, endMs, maxDuration, reframe, ef
     return () => { active = false; };
   }, [api, clip.id, clip.videoId]);
   function seek(ms: number) {
-    const next = Math.min(maxDuration, Math.max(0, ms));
+    const next = Math.min(editableEndMs, Math.max(editableStartMs, ms));
     if (video.current) video.current.currentTime = next / 1000;
     setPosition(next);
   }
@@ -84,7 +84,20 @@ export function ClipStudio({ api, clip, startMs, endMs, maxDuration, reframe, ef
                 objectFit: "cover", objectPosition: `${x * 100}% ${y * 100}%`,
                 filter: `brightness(${1 + effects.brightness}) contrast(${effects.contrast}) saturate(${effects.saturation})` }}
               onLoadedMetadata={() => seek(startMs)}
-              onTimeUpdate={event => { const ms = event.currentTarget.currentTime * 1000; setPosition(ms); if (!event.currentTarget.paused && ms >= endMs) event.currentTarget.pause(); }}
+              onSeeking={event => {
+                const ms = event.currentTarget.currentTime * 1000;
+                if (ms < editableStartMs || ms > editableEndMs) seek(ms);
+              }}
+              onTimeUpdate={event => {
+                const ms = event.currentTarget.currentTime * 1000;
+                if (ms < editableStartMs || ms > editableEndMs) {
+                  seek(ms);
+                  event.currentTarget.pause();
+                  return;
+                }
+                setPosition(ms);
+                if (!event.currentTarget.paused && ms >= endMs) event.currentTarget.pause();
+              }}
               onPlay={event => { if (event.currentTarget.currentTime * 1000 < startMs || event.currentTarget.currentTime * 1000 >= endMs) seek(startMs); }}
               onError={() => setError("Não foi possível reproduzir a origem. Reabra o editor para renovar o acesso.")} /> : <p>Carregando vídeo original…</p>}
             {captions.enabled && visibleCaptionWords.length > 0 ? (
@@ -114,15 +127,15 @@ export function ClipStudio({ api, clip, startMs, endMs, maxDuration, reframe, ef
             <button type="button" onClick={() => { if (video.current?.paused) void video.current.play(); else video.current?.pause(); }}>Reproduzir / pausar</button>
             <button type="button" onClick={() => seek(position - 1000)}>−1 s</button>
             <button type="button" onClick={() => seek(startMs)}>Ir ao início</button>
-            <output>{time(position)} / {time(maxDuration)}</output>
+            <output>{time(position - editableStartMs)} / {time(editableEndMs - editableStartMs)}</output>
             <button type="button" onClick={() => seek(position + 1000)}>+1 s</button>
             <label>Prévia <select value={speed} onChange={event => { const next = Number(event.target.value); setSpeed(next); if (video.current) video.current.playbackRate = next; }}>
               {[0.5, 1, 1.5, 2].map(value => <option key={value} value={value}>{value}×</option>)}
             </select></label>
           </div>
           <div className="studio-timeline">
-            <div className="studio-selection" style={{ left: `${startMs / maxDuration * 100}%`, width: `${(endMs - startMs) / maxDuration * 100}%` }} />
-            <input aria-label="Navegar na linha do tempo" type="range" min={0} max={maxDuration} step={100} value={position} onChange={event => seek(Number(event.target.value))} />
+            <div className="studio-selection" style={{ left: "0%", width: "100%" }} />
+            <input aria-label="Navegar na linha do tempo" type="range" min={editableStartMs} max={editableEndMs} step={100} value={position} onChange={event => seek(Number(event.target.value))} />
           </div>
           <div className="studio-transport">
             <button type="button" disabled={busy || position > endMs - 5000 || endMs - position > 180000} onClick={() => onStart(Math.round(position))}>Marcar início aqui</button>
