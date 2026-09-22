@@ -24,7 +24,7 @@ ARG WHISPER_MODEL=small
 
 COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 fonts-montserrat fonts-roboto \
+    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 \
     && python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/worker-requirements.txt \
     && fc-cache -f \
     && rm -f /tmp/worker-requirements.txt \
