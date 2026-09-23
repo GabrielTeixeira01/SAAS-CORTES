@@ -2011,6 +2011,54 @@ footer {
 }
 
 @media (max-width: 700px) {
+  .app-shell {
+    display: block;
+    min-height: 100dvh;
+    padding-bottom: 76px;
+  }
+
+  .app-sidebar {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    height: 68px;
+    padding: 8px 14px;
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 8px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    background: rgba(15, 18, 25, 0.96);
+    backdrop-filter: blur(18px);
+  }
+
+  .app-sidebar .logo-mark {
+    display: none;
+  }
+
+  .side-nav {
+    flex-direction: row;
+    justify-content: space-around;
+    gap: 4px;
+    flex: 1;
+  }
+
+  .side-nav button,
+  .side-nav a {
+    width: 48px;
+    height: 48px;
+  }
+
+  .side-bottom {
+    margin: 0;
+  }
+
+  .app-main {
+    width: 100%;
+    max-width: none;
+    padding: 20px 14px 32px;
+  }
+
   .topbar {
     grid-template-columns: 1fr auto;
     min-height: 64px;
@@ -2092,6 +2140,49 @@ footer {
     grid-template-columns: 1fr;
   }
 
+  .stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 24px;
+  }
+
+  .stat-box {
+    padding: 14px;
+  }
+
+  .stat-box-value {
+    font-size: 20px;
+  }
+
+  .timeline-card-recorte {
+    padding: 18px 14px 12px;
+    border-radius: 16px;
+    margin-bottom: 28px;
+  }
+
+  .timeline-track {
+    height: 68px !important;
+    touch-action: none;
+  }
+
+  .timeline-segment {
+    min-width: 14px;
+  }
+
+  .timeline-legend {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .section-heading-inline,
+  .workspace-heading {
+    gap: 12px;
+  }
+
+  .section-heading-inline > .button,
+  .workspace-heading > .button {
+    width: 100%;
+  }
+
   .failed-card {
     flex-wrap: wrap;
   }
@@ -2136,6 +2227,53 @@ footer {
     gap: 9px;
     padding: 22px;
     text-align: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    padding: 0 12px;
+  }
+
+  .topbar-actions .billing-trigger {
+    display: none;
+  }
+
+  .workspace-shell,
+  .landing-shell {
+    width: calc(100% - 20px);
+  }
+
+  .workspace-heading h1 {
+    font-size: 25px;
+    line-height: 1.15;
+  }
+
+  .clips-grid {
+    gap: 12px;
+  }
+
+  .clip-preview {
+    height: min(108vw, 360px);
+  }
+
+  .source-player-shell {
+    min-height: 190px;
+    height: 56vw;
+  }
+
+  .button {
+    min-height: 46px;
+    padding-inline: 16px;
+  }
+
+  .selected-file {
+    grid-template-columns: auto 1fr;
+  }
+
+  .selected-file > button {
+    grid-column: 2;
+    justify-self: start;
   }
 }
 
