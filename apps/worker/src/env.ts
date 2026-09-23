@@ -74,6 +74,8 @@ const workerEnvSchema = z
     YTDLP_COOKIES_BASE64: optionalNonemptyString,
     // Private HTTP endpoint for a bgutil yt-dlp PO Token Provider.
     YTDLP_POT_PROVIDER_URL: z.string().url().optional(),
+    // Local bgutil server directory for the lower-overhead single-service setup.
+    YTDLP_POT_PROVIDER_HOME: optionalNonemptyString,
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
     WORKER_COST_PER_HOUR_CENTS: z.coerce.number().nonnegative().default(0),
     RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),

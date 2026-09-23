@@ -293,10 +293,15 @@ async function downloadYouTube(input: {
     // web_embedded as a public fallback for embeddable videos, so try it
     // automatically before asking the user for authentication.
     const attempts: string[][] = [];
-    if (input.env.YTDLP_POT_PROVIDER_URL) {
+    const potProviderExtractorArg = input.env.YTDLP_POT_PROVIDER_URL
+      ? `youtubepot-bgutilhttp:base_url=${input.env.YTDLP_POT_PROVIDER_URL}`
+      : input.env.YTDLP_POT_PROVIDER_HOME
+        ? `youtubepot-bgutilscript:server_home=${input.env.YTDLP_POT_PROVIDER_HOME}`
+        : undefined;
+    if (potProviderExtractorArg) {
       attempts.push([
         "--extractor-args",
-        `youtubepot-bgutilhttp:base_url=${input.env.YTDLP_POT_PROVIDER_URL}`,
+        potProviderExtractorArg,
         "--extractor-args",
         "youtube:player_client=mweb,default",
         ...baseArgs,

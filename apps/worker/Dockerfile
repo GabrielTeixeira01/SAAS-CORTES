@@ -18,6 +18,16 @@ RUN npm run build -w @clipforge/shared \
     && npm run build -w @clipforge/worker
 RUN npm prune --omit=dev
 
+# Build the PO Token provider once and run it in script mode inside the worker.
+# This avoids provisioning an additional Railway service on constrained plans.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && git clone --depth 1 --branch 2.0.0 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil-provider \
+    && cd /opt/bgutil-provider/server \
+    && npm ci --no-audit --no-fund \
+    && npx tsc \
+    && rm -rf /var/lib/apt/lists/*
+
 # The Python image already contains the interpreter and pip.  Starting from it
 # avoids installing a second Python runtime during the Railway image build.
 FROM python:3.11-slim-bookworm AS runtime
@@ -41,6 +51,7 @@ ENV NODE_ENV=production \
     FFMPEG_PATH=ffmpeg \
     FFPROBE_PATH=ffprobe \
     YTDLP_PATH=yt-dlp \
+    YTDLP_POT_PROVIDER_HOME=/opt/bgutil-provider/server \
     PYTHON_PATH=python3 \
     HF_HOME=/opt/clipforge/huggingface \
     WHISPER_MODEL=${WHISPER_MODEL} \
@@ -61,6 +72,7 @@ COPY --from=build --chown=node:node /app/apps/worker/dist ./apps/worker/dist
 COPY --from=build --chown=node:node /app/apps/worker/python ./apps/worker/python
 COPY --from=build --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=build --chown=node:node /app/packages ./packages
+COPY --from=build --chown=node:node /opt/bgutil-provider/server /opt/bgutil-provider/server
 
 USER node
 HEALTHCHECK --interval=30s --timeout=12s --start-period=90s --retries=3 \
