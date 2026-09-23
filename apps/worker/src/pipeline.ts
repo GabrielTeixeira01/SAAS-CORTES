@@ -1140,13 +1140,14 @@ export class VideoPipeline {
           error instanceof Error ? error.message : "Invalid processing window",
         );
       }
-      const minimumSourceSeconds = data.requestedClipCount * 30;
-      if (processingWindow.durationSeconds < minimumSourceSeconds) {
+      if (processingWindow.durationSeconds < 30) {
         throw new PipelineError(
           "SOURCE_TOO_SHORT",
-          `The selected window must be at least ${minimumSourceSeconds} seconds to produce ${data.requestedClipCount} distinct clips`,
+          "The selected window must be at least 30 seconds to produce a clip",
         );
       }
+      const availableClipSlots = Math.floor(processingWindow.durationSeconds / 30);
+      const targetClipCount = Math.min(data.requestedClipCount, availableClipSlots);
       if (
         probe.durationSeconds >
         this.dependencies.env.MAX_SOURCE_DURATION_SECONDS
@@ -1186,7 +1187,7 @@ export class VideoPipeline {
       });
       timings.mark("transcription");
       const clips = await prepareClips({
-        data,
+        data: { ...data, requestedClipCount: targetClipCount },
         video,
         transcript,
         durationSeconds: probe.durationSeconds,

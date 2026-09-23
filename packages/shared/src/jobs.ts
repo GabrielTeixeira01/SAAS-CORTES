@@ -48,7 +48,7 @@ export const processVideoJobDataSchema = baseVideoJobDataSchema.extend({
     z.object({ kind: z.literal("UPLOAD"), storageKey: z.string().min(1) }),
     z.object({ kind: z.literal("URL"), url: z.string().url() }),
   ]),
-  requestedClipCount: z.number().int().min(5).max(12).default(5),
+  requestedClipCount: z.number().int().min(5).max(12).default(6),
   outputWidth: z.number().int().positive().max(3840).optional(),
   outputHeight: z.number().int().positive().max(3840).optional(),
   trimStartSeconds: z.number().min(0).optional(),

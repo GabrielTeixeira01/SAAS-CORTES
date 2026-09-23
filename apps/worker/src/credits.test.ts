@@ -72,8 +72,8 @@ describe("video generation count", () => {
     captionLanguage: "pt" as const,
   };
 
-  it("generates 5 clips by default and accepts 12 explicitly", () => {
-    expect(processVideoJobDataSchema.parse(baseJob).requestedClipCount).toBe(5);
+  it("requests up to 6 clips by default and accepts 12 for older jobs", () => {
+    expect(processVideoJobDataSchema.parse(baseJob).requestedClipCount).toBe(6);
     expect(processVideoJobDataSchema.parse({ ...baseJob, requestedClipCount: 12 }).requestedClipCount)
       .toBe(12);
   });

@@ -21,7 +21,7 @@ export interface MomentDetectionInput {
 }
 
 const generationAttempts = 1;
-const collectionRounds = 2;
+const collectionRounds = 6;
 
 function logInvalidGeneration(input: {
   attempt: number;
@@ -197,7 +197,7 @@ export class OllamaMomentDetectionService {
       input.count >= 10 ? 12_000 : 18_000,
     );
     let candidates: ViralMoment[] = deduplicateMoments(input.initialCandidates ?? []);
-    const deadline = AbortSignal.timeout(90_000);
+    const deadline = AbortSignal.timeout(150_000);
     const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
     const bestAvailable = () => {
       for (let count = input.count; count > 0; count--) {
@@ -209,7 +209,9 @@ export class OllamaMomentDetectionService {
     let lastGenerationError: unknown;
     if (bestAvailable().length === input.count) return bestAvailable();
     let quotaBlocked = false;
+    let stagnantRounds = 0;
     for (let round = 1; round <= collectionRounds; round += 1) {
+      const selectedBeforeRound = bestAvailable().length;
       const missing = input.count - bestAvailable().length;
       // At most two concurrent requests; every request shares the total deadline.
       for (let offset = 0; offset < windows.length && !signal.aborted; offset += 2) {
@@ -264,6 +266,8 @@ export class OllamaMomentDetectionService {
       const ranked = rankNonOverlapping(candidates, input.count);
       if (ranked.length === input.count) return ranked;
       if (quotaBlocked) break;
+      stagnantRounds = bestAvailable().length > selectedBeforeRound ? 0 : stagnantRounds + 1;
+      if (stagnantRounds >= 2) break;
     }
 
     input.signal?.throwIfAborted();

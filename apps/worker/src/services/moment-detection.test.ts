@@ -138,7 +138,7 @@ describe("Ollama moment detection", () => {
     warn.mockRestore();
   });
 
-  it("returns partial candidates after the two-round budget", async () => {
+  it("keeps collecting distinct candidates instead of finishing with four", async () => {
     let call = 0;
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
       const starts = call++ === 0 ? [0, 100] : call === 2 ? [200, 300] : [400];
@@ -156,8 +156,31 @@ describe("Ollama moment detection", () => {
     const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
 
     await expect(service.selectViralMoments({ transcript, durationSeconds: 500, count: 5 }))
-      .resolves.toHaveLength(4);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+      .resolves.toHaveLength(5);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("can collect six independent clips when the provider returns one at a time", async () => {
+    let call = 0;
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      const start = call++ * 70;
+      return Response.json({ message: { content: JSON.stringify({ moments: [{
+        start_timestamp: start,
+        end_timestamp: start + 40,
+        score: 90 - call,
+        title: `Candidate ${call}`,
+        hook: "Teste",
+        justification: "Complete standalone candidate for the requested clip.",
+      }] }) } });
+    });
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+
+    const selected = await service.selectViralMoments({ transcript, durationSeconds: 500, count: 6 });
+    expect(selected).toHaveLength(6);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(selected.every((moment, index) => selected.every((other, otherIndex) =>
+      index === otherIndex || moment.endTimestamp <= other.startTimestamp || other.endTimestamp <= moment.startTimestamp,
+    ))).toBe(true);
   });
 
   it("does not invent clips when generation remains unavailable", async () => {
