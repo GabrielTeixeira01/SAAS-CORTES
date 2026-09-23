@@ -1,4 +1,4 @@
 faster-whisper==1.2.1
 bgutil-ytdlp-pot-provider==2.0.0
 opencv-python-headless==4.13.0.92
-yt-dlp==2026.8.19
+yt-dlp[default,curl-cffi]==2026.8.19

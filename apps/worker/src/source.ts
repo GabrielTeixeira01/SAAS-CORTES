@@ -273,6 +273,8 @@ async function downloadYouTube(input: {
       // solving. Node is already a runtime dependency of the worker.
       "--js-runtimes",
       "node",
+      "--impersonate",
+      "chrome",
       "--match-filter",
       `duration <= ${input.env.MAX_SOURCE_DURATION_SECONDS}`,
       "--max-filesize",
@@ -309,6 +311,13 @@ async function downloadYouTube(input: {
         "youtube:player_client=mweb",
         ...authenticatedArgs,
       ]);
+      attempts.push([
+        "--extractor-args",
+        potProviderExtractorArg,
+        "--extractor-args",
+        "youtube:player_client=mweb",
+        ...commonArgs,
+      ]);
       // The embedded client is intentionally attempted without account
       // cookies.  It does not require a GVS PO token for public, embeddable
       // videos and can still work when YouTube rejects the Railway IP/account
@@ -320,8 +329,16 @@ async function downloadYouTube(input: {
         "youtube:player_client=web_embedded",
         ...commonArgs,
       ]);
+      attempts.push([
+        "--extractor-args",
+        potProviderExtractorArg,
+        "--extractor-args",
+        "youtube:player_client=web_safari",
+        ...commonArgs,
+      ]);
     }
     attempts.push(authenticatedArgs);
+    attempts.push(commonArgs);
     attempts.push([
       "--extractor-args",
       "youtube:player_client=web_embedded",

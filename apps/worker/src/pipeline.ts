@@ -1110,6 +1110,19 @@ export class VideoPipeline {
           "SOURCE_WITHOUT_AUDIO",
           "Source has no audio stream",
         );
+      // Cache a successful remote download immediately. YouTube access from
+      // datacentre IPs is intermittent, so later retries should reuse this
+      // verified object even if a downstream validation step fails.
+      if (downloaded.downloadedFromUrl) {
+        await persistDownloadedUrlSource({
+          data,
+          video,
+          localPath: downloaded.path,
+          contentType: downloaded.contentType,
+          filename: downloaded.suggestedFilename,
+          maximumStoredBytes: this.dependencies.env.MAX_STORED_BYTES_PER_USER,
+        });
+      }
       let processingWindow: ProcessingWindow;
       try {
         processingWindow = resolveProcessingWindow({
@@ -1151,16 +1164,6 @@ export class VideoPipeline {
       });
       await execution.checkpoint();
 
-      if (downloaded.downloadedFromUrl) {
-        await persistDownloadedUrlSource({
-          data,
-          video,
-          localPath: downloaded.path,
-          contentType: downloaded.contentType,
-          filename: downloaded.suggestedFilename,
-          maximumStoredBytes: this.dependencies.env.MAX_STORED_BYTES_PER_USER,
-        });
-      }
       await prisma.video.update({
         where: { id: video.id },
         data: {
