@@ -16,6 +16,7 @@ import { parseWith, requireCurrentUser } from "../lib/http.js";
 import { findOwnedJob, findOwnedProject } from "../lib/ownership.js";
 import { presentJob } from "../lib/presenters.js";
 import { queueStatusByJobId } from "../lib/queue-status.js";
+import { cleanupCanceledArtifacts } from "../lib/canceled-cleanup.js";
 
 const terminalStatuses = new Set<ProcessingJobStatus>([
   ProcessingJobStatus.COMPLETED,
@@ -138,6 +139,11 @@ export const jobRoutes: FastifyPluginAsync = async (fastify) => {
           },
           "Credit refund is pending worker reconciliation",
         );
+      });
+    }
+    if (outcome.job.status === ProcessingJobStatus.CANCELED && outcome.transitioned) {
+      await cleanupCanceledArtifacts(user.id).catch((error) => {
+        request.log.warn({ err: error, jobId: outcome.job.id }, "Canceled artifact cleanup deferred");
       });
     }
     return { job: presentJob(outcome.job) };

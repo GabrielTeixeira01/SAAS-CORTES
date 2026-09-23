@@ -90,7 +90,7 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
       where: {
         projectId,
         ...(query.videoId ? { videoId: query.videoId } : {}),
-        ...(query.status ? { status: query.status } : {}),
+        ...(query.status ? { status: query.status } : { status: { not: ClipStatus.CANCELED } }),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: query.limit + 1,

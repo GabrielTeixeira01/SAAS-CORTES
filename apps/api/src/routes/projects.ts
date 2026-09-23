@@ -18,12 +18,18 @@ import { presentProject, presentVideo } from "../lib/presenters.js";
 import { enqueueDeleteProject } from "@clipforge/queue";
 import { lockUserAdmission } from "../lib/admission.js";
 import { z } from "zod";
+import { cleanupCanceledArtifacts } from "../lib/canceled-cleanup.js";
 
 const projectsQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(120).optional(),
 });
 
 export const projectRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.post("/cleanup-canceled", async (request) => {
+    const user = requireCurrentUser(request);
+    return { cleanup: await cleanupCanceledArtifacts(user.id) };
+  });
+
   fastify.post("/", async (request, reply) => {
     const user = requireCurrentUser(request);
     const input = parseWith(createProjectSchema, request.body);
@@ -78,7 +84,11 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
       where: { id: projectId },
       include: {
         _count: { select: { videos: true, clips: true } },
-        videos: { orderBy: { createdAt: "desc" }, take: 50 },
+        videos: {
+          where: { status: { not: VideoStatus.CANCELED } },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+        },
       },
     });
     return {

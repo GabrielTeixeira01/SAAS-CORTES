@@ -371,6 +371,14 @@ export class ApiClient {
     return { items: response.projects ?? [], nextCursor: response.nextCursor ?? null };
   }
 
+  async cleanupCanceledArtifacts(): Promise<{ videos: number; clips: number }> {
+    const response = await this.request<{ cleanup: { videos: number; clips: number } }>(
+      "/v1/projects/cleanup-canceled",
+      { method: "POST" },
+    );
+    return response.cleanup;
+  }
+
   async renameProject(projectId: string, name: string): Promise<Project> {
     const response = await this.request<Project | { project: Project }>(
       `/v1/projects/${projectId}`,

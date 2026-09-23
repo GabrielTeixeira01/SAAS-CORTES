@@ -566,6 +566,9 @@ export function Dashboard() {
     setLoadingProjects(true);
     setProjectsLoadError(undefined);
     try {
+      // Remove canceled artifacts before loading the library. This is also a
+      // one-time cleanup for cancellations made before this behavior existed.
+      await api.cleanupCanceledArtifacts().catch(() => undefined);
       const [page, jobs] = await Promise.all([
         api.listProjects({ search: searchQuery }),
         api.listActiveJobs().catch(() => []),
