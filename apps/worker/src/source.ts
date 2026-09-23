@@ -264,12 +264,11 @@ async function downloadYouTube(input: {
     }
   }
   try {
-    await runCommand(
-      input.env.YTDLP_PATH,
-      [
+    const baseArgs = [
       "--no-playlist",
       "--no-progress",
       "--no-warnings",
+      "--force-overwrites",
       // YouTube now requires an external JavaScript runtime for challenge
       // solving. Node is already a runtime dependency of the worker.
       "--js-runtimes",
@@ -287,9 +286,33 @@ async function downloadYouTube(input: {
       input.destination,
       "--",
       input.url,
-      ],
-      { ...(input.signal ? { signal: input.signal } : {}), timeoutMs: 8 * 60 * 60 * 1_000 },
-    );
+    ];
+
+    // The default client is the broadest option. For logged-out Railway IPs,
+    // YouTube occasionally rejects it as automated traffic. yt-dlp documents
+    // web_embedded as a public fallback for embeddable videos, so try it
+    // automatically before asking the user for authentication.
+    const attempts = cookiesPath
+      ? [baseArgs]
+      : [
+          baseArgs,
+          ["--extractor-args", "youtube:player_client=web_embedded,default", ...baseArgs],
+        ];
+    let lastError: unknown;
+    for (const args of attempts) {
+      try {
+        await runCommand(
+          input.env.YTDLP_PATH,
+          args,
+          { ...(input.signal ? { signal: input.signal } : {}), timeoutMs: 8 * 60 * 60 * 1_000 },
+        );
+        lastError = undefined;
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
   } catch (error) {
     if (!(error instanceof CommandExecutionError)) throw error;
     throw new PipelineError(
