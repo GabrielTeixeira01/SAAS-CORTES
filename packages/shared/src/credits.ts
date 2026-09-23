@@ -29,16 +29,16 @@ export function resolveProcessingWindow(input: {
   if (!Number.isFinite(startSeconds) || startSeconds < 0) {
     throw new RangeError("Processing start must be zero or greater");
   }
+  if (startSeconds >= sourceDurationSeconds) {
+    throw new RangeError("Processing start must be within the source duration");
+  }
   if (!Number.isFinite(endSeconds) || endSeconds <= startSeconds) {
     throw new RangeError("Processing end must be greater than its start");
   }
-  // URL metadata commonly reports whole seconds while FFprobe returns the
-  // precise fractional duration. Accept only that sub-second rounding drift
-  // and clamp it to the actual media boundary.
-  if (endSeconds > Math.ceil(sourceDurationSeconds)) {
-    throw new RangeError("Processing end cannot exceed the source duration");
-  }
-
+  // Remote metadata and the media selected by yt-dlp can disagree (for
+  // example because of intros/outros, livestream boundaries, or rounding).
+  // FFprobe's duration for the downloaded file is authoritative, so clamp a
+  // requested end to that boundary instead of failing an otherwise valid job.
   const boundedEnd = Math.min(endSeconds, sourceDurationSeconds);
   const durationSeconds = boundedEnd - startSeconds;
   return {

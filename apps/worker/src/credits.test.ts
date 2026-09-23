@@ -27,7 +27,7 @@ describe("credit calculation", () => {
     });
   });
 
-  it("rejects invalid and out-of-bounds windows", () => {
+  it("rejects invalid windows", () => {
     expect(() => resolveProcessingWindow({
       sourceDurationSeconds: 60,
       startSeconds: 50,
@@ -35,8 +35,9 @@ describe("credit calculation", () => {
     })).toThrow();
     expect(() => resolveProcessingWindow({
       sourceDurationSeconds: 60,
+      startSeconds: 60,
       endSeconds: 61,
-    })).toThrow();
+    })).toThrow("Processing start must be within the source duration");
   });
 
   it("clamps whole-second metadata to the precise source duration", () => {
@@ -49,10 +50,15 @@ describe("credit calculation", () => {
       durationSeconds: 791.42,
       creditsRequired: 14,
     });
-    expect(() => resolveProcessingWindow({
+    expect(resolveProcessingWindow({
       sourceDurationSeconds: 791.42,
       endSeconds: 793,
-    })).toThrow("Processing end cannot exceed the source duration");
+    })).toEqual({
+      startSeconds: 0,
+      endSeconds: 791.42,
+      durationSeconds: 791.42,
+      creditsRequired: 14,
+    });
   });
 });
 
