@@ -24,6 +24,9 @@ FROM python:3.11-slim-bookworm AS runtime
 
 COPY --from=build /usr/local /usr/local
 
+RUN groupadd --gid 1000 node \
+    && useradd --uid 1000 --gid node --create-home node
+
 ARG WHISPER_MODEL=small
 
 COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
