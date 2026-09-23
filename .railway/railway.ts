@@ -129,7 +129,7 @@ export default defineRailway((ctx) => {
       AI_FALLBACK_ENABLED: "false",
       WORKER_CONCURRENCY: "1",
       RENDER_CONCURRENCY: "1",
-      WHISPER_MODEL: "small",
+      WHISPER_MODEL: "base",
       WHISPER_DEVICE: "cpu",
       WHISPER_COMPUTE_TYPE: "int8",
     },

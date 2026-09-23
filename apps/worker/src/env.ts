@@ -56,7 +56,7 @@ const workerEnvSchema = z
     GROQ_MODEL: z.string().trim().min(1).default("openai/gpt-oss-20b"),
     PYTHON_PATH: z.string().trim().min(1).default("python3"),
     WHISPER_SCRIPT_PATH: optionalNonemptyString,
-    WHISPER_MODEL: z.string().trim().min(1).default("small"),
+    WHISPER_MODEL: z.string().trim().min(1).default("base"),
     WHISPER_DEVICE: z.enum(["auto", "cpu", "cuda"]).default("auto"),
     WHISPER_COMPUTE_TYPE: z
       .enum(["auto", "int8", "int8_float16", "float16", "float32"])
