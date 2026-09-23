@@ -292,12 +292,24 @@ async function downloadYouTube(input: {
     // YouTube occasionally rejects it as automated traffic. yt-dlp documents
     // web_embedded as a public fallback for embeddable videos, so try it
     // automatically before asking the user for authentication.
-    const attempts = cookiesPath
-      ? [baseArgs]
-      : [
-          baseArgs,
-          ["--extractor-args", "youtube:player_client=web_embedded,default", ...baseArgs],
-        ];
+    const attempts: string[][] = [];
+    if (input.env.YTDLP_POT_PROVIDER_URL) {
+      attempts.push([
+        "--extractor-args",
+        `youtubepot-bgutilhttp:base_url=${input.env.YTDLP_POT_PROVIDER_URL}`,
+        "--extractor-args",
+        "youtube:player_client=mweb,default",
+        ...baseArgs,
+      ]);
+    }
+    attempts.push(baseArgs);
+    if (!cookiesPath) {
+      attempts.push([
+        "--extractor-args",
+        "youtube:player_client=web_embedded,default",
+        ...baseArgs,
+      ]);
+    }
     let lastError: unknown;
     for (const args of attempts) {
       try {
