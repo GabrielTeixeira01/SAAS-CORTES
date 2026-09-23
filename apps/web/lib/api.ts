@@ -328,10 +328,19 @@ export class ApiClient {
         typeof body?.error === "object" ? body.error.message : body?.error;
       const code =
         typeof body?.error === "object" ? body.error.code : body?.code;
+      const message =
+        response.status === 401
+          ? "Sua sessão expirou ou não está disponível neste domínio. Entre novamente para continuar."
+          : body?.message ??
+            nested ??
+            `A API respondeu com HTTP ${response.status}.`;
+      if (response.status === 401 && typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("clipforge:auth-expired", { detail: { code } }),
+        );
+      }
       throw new ApiRequestError(
-        body?.message ??
-          nested ??
-          `A API respondeu com HTTP ${response.status}.`,
+        message,
         code,
         response.status,
       );

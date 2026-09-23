@@ -1068,6 +1068,34 @@ export function Providers({ children }: { children: ReactNode }) {
   );
   const [signupWelcome, setSignupWelcome] = useState<SignupWelcome>();
   const initialSessionStarted = useRef(false);
+  const authRecoveryStarted = useRef(false);
+
+  useEffect(() => {
+    const recoverExpiredSession = () => {
+      if (authRecoveryStarted.current) return;
+      authRecoveryStarted.current = true;
+      setUser(undefined);
+      setSignupWelcome(undefined);
+      setDialog({ mode: "login" });
+
+      // Clear a cookie issued for the previous Railway domain. The endpoint
+      // is intentionally unauthenticated so this also works for a missing or
+      // already-expired session.
+      void fetch(`${apiUrl}/v1/auth/logout`, {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          authRecoveryStarted.current = false;
+        });
+    };
+
+    window.addEventListener("clipforge:auth-expired", recoverExpiredSession);
+    return () =>
+      window.removeEventListener("clipforge:auth-expired", recoverExpiredSession);
+  }, []);
 
   const save = useCallback(
     (session: Session, type: "login" | "register" | "google" = "login") => {
@@ -1244,7 +1272,20 @@ export function Providers({ children }: { children: ReactNode }) {
           credentials: "include",
           cache: "no-store",
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) {
+          if (response.status === 401) {
+            await fetch(`${apiUrl}/v1/auth/logout`, {
+              method: "POST",
+              credentials: "include",
+              cache: "no-store",
+            }).catch(() => undefined);
+          }
+          throw new Error(
+            response.status === 401
+              ? "Sua sessão expirou ou foi emitida para outro domínio. Entre novamente."
+              : `Não foi possível validar a sessão (HTTP ${response.status}).`,
+          );
+        }
         const freshUser = (await response.json()) as User;
         setUser(freshUser);
         if (googleCallback) {
