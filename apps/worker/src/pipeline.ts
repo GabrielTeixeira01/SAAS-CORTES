@@ -40,6 +40,7 @@ import {
 } from "@clipforge/video";
 import { AiServices } from "./ai.js";
 import { analysisFingerprint, readAnalysisCheckpoint } from "./services/analysis-checkpoint.js";
+import { keepStrongAutomaticExtras, resolveTargetClipCount } from "./services/clip-count.js";
 import { RenderPool } from "./resources.js";
 import { PipelineTimings } from "./performance.js";
 import { trackFaces } from "./services/reframe.js";
@@ -479,6 +480,7 @@ async function prepareClips(input: {
   video: Video;
   transcript: TimedTranscript;
   durationSeconds: number;
+  automaticExtras: boolean;
   reporter: JobProgressReporter;
   dependencies: PipelineDependencies;
   execution: JobExecutionGuard;
@@ -532,6 +534,7 @@ async function prepareClips(input: {
       durationSeconds: input.durationSeconds,
       count: input.data.requestedClipCount,
     });
+    moments = keepStrongAutomaticExtras(moments, input.automaticExtras);
   } finally {
     restorePolling();
   }
@@ -1146,8 +1149,10 @@ export class VideoPipeline {
           "The selected window must be at least 30 seconds to produce a clip",
         );
       }
-      const availableClipSlots = Math.floor(processingWindow.durationSeconds / 30);
-      const targetClipCount = Math.min(data.requestedClipCount, availableClipSlots);
+      const targetClipCount = resolveTargetClipCount(
+        data.requestedClipCount,
+        processingWindow.durationSeconds,
+      );
       if (
         probe.durationSeconds >
         this.dependencies.env.MAX_SOURCE_DURATION_SECONDS
@@ -1188,6 +1193,7 @@ export class VideoPipeline {
       timings.mark("transcription");
       const clips = await prepareClips({
         data: { ...data, requestedClipCount: targetClipCount },
+        automaticExtras: data.requestedClipCount === 6 && targetClipCount > 6,
         video,
         transcript,
         durationSeconds: probe.durationSeconds,
@@ -1265,7 +1271,7 @@ export class VideoPipeline {
       const completed = await completeProcessingJobConditionally({
         processingJobId: data.jobId,
         videoId: data.videoId,
-        progressDetail: `Processamento concluído: ${completedClips.length} de até ${data.requestedClipCount} clipes selecionados pela IA`,
+        progressDetail: `Processamento concluído: ${completedClips.length} de até ${targetClipCount} clipes selecionados pela IA`,
         result,
         expectedAttempt,
       });
@@ -1281,7 +1287,7 @@ export class VideoPipeline {
         .updateProgress({
           percent: 100,
           stage: "COMPLETED",
-          message: `Processamento concluído: ${completedClips.length} de até ${data.requestedClipCount} clipes selecionados pela IA`,
+          message: `Processamento concluído: ${completedClips.length} de até ${targetClipCount} clipes selecionados pela IA`,
         })
         .catch(() => undefined);
       succeeded = true;
