@@ -41,8 +41,10 @@ ENV NODE_ENV=production \
     WHISPER_COMPUTE_TYPE=int8 \
     WORKER_TEMP_DIR=/tmp/clipforge
 
+# Do not download the Whisper model while building the image.  Model artifacts
+# are large enough to make constrained Railway builders terminate the build;
+# faster-whisper downloads and caches the configured model on its first use.
 RUN mkdir -p "${HF_HOME}" "${WORKER_TEMP_DIR}" \
-    && python3 -c "import os; from faster_whisper import WhisperModel; WhisperModel(os.environ['WHISPER_MODEL'], device='cpu', compute_type='int8')" \
     && chown -R node:node /opt/clipforge "${WORKER_TEMP_DIR}"
 
 WORKDIR /app
