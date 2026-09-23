@@ -18,13 +18,17 @@ RUN npm run build -w @clipforge/database \
     && npm run build -w @clipforge/worker
 RUN npm prune --omit=dev
 
-FROM node:22-bookworm-slim AS runtime
+# The Python image already contains the interpreter and pip.  Starting from it
+# avoids installing a second Python runtime during the Railway image build.
+FROM python:3.11-slim-bookworm AS runtime
+
+COPY --from=build /usr/local /usr/local
 
 ARG WHISPER_MODEL=small
 
 COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 \
     && python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/worker-requirements.txt \
     && fc-cache -f \
     && rm -f /tmp/worker-requirements.txt \
