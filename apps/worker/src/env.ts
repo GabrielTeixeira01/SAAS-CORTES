@@ -69,6 +69,9 @@ const workerEnvSchema = z
     FFMPEG_PATH: z.string().trim().min(1).default("ffmpeg"),
     FFPROBE_PATH: z.string().trim().min(1).default("ffprobe"),
     YTDLP_PATH: z.string().trim().min(1).default("yt-dlp"),
+    // Base64-encoded Netscape cookie file from a dedicated YouTube account.
+    // This is optional: public sources continue to work without it.
+    YTDLP_COOKIES_BASE64: optionalNonemptyString,
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
     WORKER_COST_PER_HOUR_CENTS: z.coerce.number().nonnegative().default(0),
     RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),

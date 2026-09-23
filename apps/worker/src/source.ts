@@ -1,6 +1,6 @@
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { open, stat, unlink } from "node:fs/promises";
+import { chmod, open, stat, unlink, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
@@ -244,6 +244,25 @@ async function downloadYouTube(input: {
   env: WorkerEnv;
   signal?: AbortSignal;
 }): Promise<void> {
+  let cookiesPath: string | undefined;
+  if (input.env.YTDLP_COOKIES_BASE64) {
+    try {
+      const cookies = Buffer.from(input.env.YTDLP_COOKIES_BASE64, "base64").toString("utf8");
+      if (!cookies.includes("# Netscape HTTP Cookie File")) {
+        throw new Error("not a Netscape cookie file");
+      }
+      cookiesPath = path.join(path.dirname(input.destination), ".yt-dlp-cookies.txt");
+      await writeFile(cookiesPath, cookies, { encoding: "utf8", mode: 0o600 });
+      await chmod(cookiesPath, 0o600);
+    } catch (error) {
+      throw new PipelineError(
+        "YTDLP_COOKIES_INVALID",
+        "The configured YouTube cookies are invalid. Export a Netscape cookies.txt file and encode it as Base64.",
+        false,
+        error,
+      );
+    }
+  }
   try {
     await runCommand(
       input.env.YTDLP_PATH,
@@ -255,6 +274,7 @@ async function downloadYouTube(input: {
       // solving. Node is already a runtime dependency of the worker.
       "--js-runtimes",
       "node",
+      ...(cookiesPath ? ["--cookies", cookiesPath] : []),
       "--match-filter",
       `duration <= ${input.env.MAX_SOURCE_DURATION_SECONDS}`,
       "--max-filesize",
@@ -278,6 +298,8 @@ async function downloadYouTube(input: {
       isRetryableYtDlpFailure(error.stderr),
       error,
     );
+  } finally {
+    if (cookiesPath) await unlink(cookiesPath).catch(() => undefined);
   }
   const output = await stat(input.destination);
   if (output.size <= 0) throw new PipelineError("SOURCE_EMPTY", "yt-dlp produced an empty file");
