@@ -264,7 +264,7 @@ async function downloadYouTube(input: {
     }
   }
   try {
-    const baseArgs = [
+    const commonArgs = [
       "--no-playlist",
       "--no-progress",
       "--no-warnings",
@@ -273,7 +273,6 @@ async function downloadYouTube(input: {
       // solving. Node is already a runtime dependency of the worker.
       "--js-runtimes",
       "node",
-      ...(cookiesPath ? ["--cookies", cookiesPath] : []),
       "--match-filter",
       `duration <= ${input.env.MAX_SOURCE_DURATION_SECONDS}`,
       "--max-filesize",
@@ -286,6 +285,10 @@ async function downloadYouTube(input: {
       input.destination,
       "--",
       input.url,
+    ];
+    const authenticatedArgs = [
+      ...(cookiesPath ? ["--cookies", cookiesPath] : []),
+      ...commonArgs,
     ];
 
     // The default client is the broadest option. For logged-out Railway IPs,
@@ -303,18 +306,27 @@ async function downloadYouTube(input: {
         "--extractor-args",
         potProviderExtractorArg,
         "--extractor-args",
-        "youtube:player_client=mweb,default",
-        ...baseArgs,
+        "youtube:player_client=mweb",
+        ...authenticatedArgs,
       ]);
-    }
-    attempts.push(baseArgs);
-    if (!cookiesPath) {
+      // The embedded client is intentionally attempted without account
+      // cookies.  It does not require a GVS PO token for public, embeddable
+      // videos and can still work when YouTube rejects the Railway IP/account
+      // session before the provider gets a chance to supply a token.
       attempts.push([
         "--extractor-args",
-        "youtube:player_client=web_embedded,default",
-        ...baseArgs,
+        potProviderExtractorArg,
+        "--extractor-args",
+        "youtube:player_client=web_embedded",
+        ...commonArgs,
       ]);
     }
+    attempts.push(authenticatedArgs);
+    attempts.push([
+      "--extractor-args",
+      "youtube:player_client=web_embedded",
+      ...commonArgs,
+    ]);
     let lastError: unknown;
     for (const args of attempts) {
       try {
