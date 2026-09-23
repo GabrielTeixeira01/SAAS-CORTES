@@ -304,6 +304,23 @@ async function downloadYouTube(input: {
         ? `youtubepot-bgutilscript:server_home=${input.env.YTDLP_POT_PROVIDER_HOME}`
         : undefined;
     if (potProviderExtractorArg) {
+      // Prefer a logged-out session. Account cookies rotate frequently and a
+      // stale account session can cause YouTube to reject the request before
+      // the PO-token provider is consulted.
+      attempts.push([
+        "--extractor-args",
+        potProviderExtractorArg,
+        "--extractor-args",
+        "youtube:player_client=mweb;fetch_pot=always",
+        ...commonArgs,
+      ]);
+      attempts.push([
+        "--extractor-args",
+        potProviderExtractorArg,
+        "--extractor-args",
+        "youtube:player_client=default,web_embedded;fetch_pot=always",
+        ...commonArgs,
+      ]);
       attempts.push([
         "--extractor-args",
         potProviderExtractorArg,

@@ -40,9 +40,12 @@ RUN groupadd --gid 1000 node \
 ARG WHISPER_MODEL=base
 
 COPY apps/worker/requirements.txt /tmp/worker-requirements.txt
+# YouTube changes frequently. yt-dlp recommends its nightly channel when the
+# stable release starts failing against a current player response.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini fontconfig fonts-dejavu-core fonts-liberation2 \
     && python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/worker-requirements.txt \
+    && python3 -m pip install --no-cache-dir --break-system-packages --pre --upgrade "yt-dlp[default,curl-cffi]" \
     && fc-cache -f \
     && rm -f /tmp/worker-requirements.txt \
     && rm -rf /var/lib/apt/lists/*
