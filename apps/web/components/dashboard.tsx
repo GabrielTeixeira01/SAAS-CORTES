@@ -2569,10 +2569,12 @@ export function Dashboard() {
               </div>
             ) : null}
             <VideoTimeline
+              key={video?.id}
               sourceUrl={sourceUrl}
               clips={clips}
               durationMs={video?.durationMs ?? durationMs}
               onDuration={setDurationMs}
+              getClipPreviewUrl={(clipId) => api.getDownloadUrl(clipId)}
             />
 
             <section className="clips-section">

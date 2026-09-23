@@ -200,7 +200,9 @@ export class OllamaChatClient {
         throw new PipelineError(
           "AI_PROVIDERS_FAILED",
           `${primaryName} failed: ${primaryError instanceof Error ? primaryError.message : "unknown error"}; ${fallbackName} fallback failed: ${fallbackError instanceof Error ? fallbackError.message : "unknown error"}`,
-          true,
+          [primaryError, fallbackError].some(
+            (error) => !(error instanceof PipelineError) || error.retryable,
+          ),
           fallbackError,
         );
       }

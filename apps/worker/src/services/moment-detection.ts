@@ -107,7 +107,8 @@ function deduplicateMoments(moments: readonly ViralMoment[]): ViralMoment[] {
 function recoverableGenerationFailure(error: unknown): boolean {
   if (!(error instanceof PipelineError)) return false;
   if (error.code === "INVALID_VIRAL_ANALYSIS") return true;
-  if (error.code === "AI_PROVIDER_COOLDOWN" || error.code === "AI_PROVIDERS_FAILED") return true;
+  if (error.code === "AI_PROVIDER_COOLDOWN") return true;
+  if (error.code === "AI_PROVIDERS_FAILED") return error.retryable;
   if (error.code.endsWith("_REQUEST_FAILED")) return true;
   return error.code.endsWith("_REQUEST_REJECTED") &&
     /failed to (?:generate|validate) json|generated json does not match/i.test(error.message);

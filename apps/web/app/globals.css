@@ -1299,6 +1299,18 @@ a {
   box-shadow: 0 12px 32px rgba(124, 58, 237, 0.6);
 }
 
+.timeline-playback-error {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  margin: 0;
+  color: #fca5a5;
+  font-size: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .timeline-wrap {
   margin-top: 22px;
 }

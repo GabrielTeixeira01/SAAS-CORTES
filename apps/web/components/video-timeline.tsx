@@ -11,6 +11,7 @@ type Props = {
   clips: Clip[];
   durationMs?: number;
   onDuration(durationMs: number): void;
+  getClipPreviewUrl(clipId: string): Promise<string>;
 };
 
 const segmentColors = [
@@ -21,20 +22,26 @@ const segmentColors = [
   { borderColor: "var(--muted-strong)", backgroundColor: "rgba(199, 201, 207, 0.12)" },
 ];
 
-export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: Props) {
+export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration, getClipPreviewUrl }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stopAtRef = useRef<number | null>(null);
+  const previewRequestRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentMs, setCurrentMs] = useState(0);
+  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+  const [clipPreviewUrl, setClipPreviewUrl] = useState<string>();
+  const [loadingClipId, setLoadingClipId] = useState<string>();
+  const [playbackError, setPlaybackError] = useState<string>();
+  const playbackUrl = clipPreviewUrl ?? sourceUrl;
   const inferredDuration = Math.max(durationMs, ...clips.map((clip) => clip.endMs), 1);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     const onTime = () => {
-      const time = video.currentTime * 1000;
+      const time = (selectedClip?.startMs ?? 0) + video.currentTime * 1000;
       setCurrentMs(time);
-      if (stopAtRef.current !== null && time >= stopAtRef.current) {
+      if (!selectedClip && stopAtRef.current !== null && time >= stopAtRef.current) {
         video.pause();
         stopAtRef.current = null;
       }
@@ -49,14 +56,32 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
     };
-  }, [sourceUrl]);
+  }, [playbackUrl, selectedClip]);
 
-  function playClip(clip: Clip) {
+  async function playClip(clip: Clip) {
     const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = clip.startMs / 1000;
-    stopAtRef.current = clip.endMs;
-    void video.play();
+    const request = ++previewRequestRef.current;
+    setPlaybackError(undefined);
+    if (selectedClip?.id === clip.id && clipPreviewUrl && video) {
+      video.currentTime = 0;
+      void video.play().catch(() => setPlaybackError("Toque em reproduzir para iniciar a prévia."));
+      return;
+    }
+    setLoadingClipId(clip.id);
+    try {
+      const url = await getClipPreviewUrl(clip.id);
+      if (request !== previewRequestRef.current) return;
+      stopAtRef.current = null;
+      setSelectedClip(clip);
+      setClipPreviewUrl(url);
+      setCurrentMs(clip.startMs);
+    } catch {
+      if (request === previewRequestRef.current) {
+        setPlaybackError("Não foi possível abrir este destaque. Tente novamente.");
+      }
+    } finally {
+      if (request === previewRequestRef.current) setLoadingClipId(undefined);
+    }
   }
 
   function seek(event: React.MouseEvent<HTMLDivElement>) {
@@ -64,7 +89,13 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
     if (!video) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    video.currentTime = (ratio * inferredDuration) / 1000;
+    const targetMs = ratio * inferredDuration;
+    if (selectedClip) {
+      if (targetMs < selectedClip.startMs || targetMs > selectedClip.endMs) return;
+      video.currentTime = (targetMs - selectedClip.startMs) / 1000;
+    } else {
+      video.currentTime = targetMs / 1000;
+    }
   }
 
   return (
@@ -91,25 +122,36 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
       </div>
 
       <div className="source-player-shell" style={{ marginBottom: "20px" }}>
-        {sourceUrl ? (
+        {playbackUrl ? (
           <video
             ref={videoRef}
-            src={sourceUrl}
+            src={playbackUrl}
+            controls
             preload="metadata"
             playsInline
-            onLoadedMetadata={(event) => onDuration(event.currentTarget.duration * 1000)}
+            onLoadedMetadata={(event) => {
+              if (selectedClip) {
+                event.currentTarget.currentTime = 0;
+                void event.currentTarget.play().catch(() =>
+                  setPlaybackError("Toque em reproduzir para iniciar a prévia."),
+                );
+              } else {
+                onDuration(event.currentTarget.duration * 1000);
+              }
+            }}
+            onError={() => setPlaybackError("O vídeo não pôde ser reproduzido. Clique em um destaque para abrir o clipe pronto.")}
           />
         ) : (
           <div className="player-placeholder">
             <Volume2 size={28} />
-            <span>Gerando URL segura do vídeo…</span>
+            <span>{loadingClipId ? "Abrindo destaque…" : "Clique em um destaque para visualizar o clipe."}</span>
           </div>
         )}
         <div className="player-gradient" />
         <button
           className="round-player-button"
           type="button"
-          disabled={!sourceUrl}
+          disabled={!playbackUrl}
           onClick={() => {
             const video = videoRef.current;
             if (!video) return;
@@ -120,6 +162,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
         >
           {isPlaying ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
+        {playbackError ? <p className="timeline-playback-error" role="alert">{playbackError}</p> : null}
       </div>
 
       <div className="timeline-wrap" style={{ minHeight: "180px", position: "relative" }}>
@@ -134,7 +177,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
               className="peak-marker"
               data-tier={tier}
               style={{ left: `${posPct}%` }}
-              onClick={() => playClip(clip)}
+              onClick={() => void playClip(clip)}
               title={`${clip.title} — ${clip.score}/100`}
             >
               <div className="peak-score">{clip.score}</div>
@@ -187,7 +230,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
               title={`${clip.title} · ${formatDuration(clip.startMs)}–${formatDuration(clip.endMs)}`}
               onClick={(event) => {
                 event.stopPropagation();
-                playClip(clip);
+                void playClip(clip);
               }}
             >
               <span style={{ fontSize: "9px", fontWeight: 800, color: "#111216", padding: "2px 4px" }}>#{index + 1}</span>
@@ -199,7 +242,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration }: 
 
         <div className="timeline-legend" style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "var(--muted)", marginTop: "8px" }}>
           <span>{clips.length} momentos de alta energia marcados pela IA</span>
-          <span>Clique em qualquer pico ou segmento para reproduzir</span>
+          <span>{loadingClipId ? "Abrindo destaque…" : "Clique em qualquer pico ou segmento para reproduzir"}</span>
         </div>
       </div>
     </section>

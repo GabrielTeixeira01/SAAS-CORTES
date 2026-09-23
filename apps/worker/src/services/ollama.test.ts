@@ -29,6 +29,25 @@ it("shares quota cooldown across clients and resumes after expiry", async () => 
 });
 
 describe("AI provider fallback", () => {
+  it("does not retry when Groq quota is exhausted and Ollama rejects its key", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) =>
+      String(input).includes("groq.com")
+        ? Response.json({ error: { message: "tokens per day (TPD)" } }, { status: 429 })
+        : Response.json({ error: "Unauthorized" }, { status: 401 }),
+    );
+    const env = loadWorkerEnv({
+      AI_PROVIDER: "groq",
+      GROQ_API_KEY: "groq-key",
+      OLLAMA_API_KEY: "ollama-key",
+      AI_FALLBACK_ENABLED: "true",
+      OLLAMA_MAX_RETRIES: "0",
+    });
+
+    await expect(new OllamaChatClient(env, { fetch: fetchMock }).chat("prompt", "system"))
+      .rejects.toMatchObject({ code: "AI_PROVIDERS_FAILED", retryable: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back from Ollama API to Groq when Groq is configured", async () => {
     const requests: Array<{ url: string; authorization: string | null }> = [];
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

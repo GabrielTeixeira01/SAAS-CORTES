@@ -240,7 +240,9 @@ function normalizeJob(job: ApiJob): ProcessingJob {
   const errorCode = job.errorCode ?? job.error?.code ?? null;
   const rawErrorMessage = job.errorMessage ?? job.error?.message ?? null;
   const friendlyErrorMessage =
-    errorCode === "YTDLP_BOT_BLOCKED"
+    errorCode === "AI_PROVIDERS_FAILED" || errorCode === "AI_PROVIDER_COOLDOWN"
+      ? "A análise por IA está temporariamente indisponível. Tente novamente mais tarde ou entre em contato com o suporte."
+      : errorCode === "YTDLP_BOT_BLOCKED"
       ? "O YouTube bloqueou os downloads feitos pelo servidor. Tentar outro link não deve resolver; entre em contato com o suporte."
       : errorCode === "YTDLP_DOWNLOAD_FAILED"
       ? "O servidor não conseguiu baixar este vídeo do YouTube. Consulte o suporte com o horário da tentativa para identificar a causa."
