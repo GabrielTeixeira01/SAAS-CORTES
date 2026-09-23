@@ -268,6 +268,10 @@ async function downloadYouTube(input: {
       "--no-playlist",
       "--no-progress",
       "--force-overwrites",
+      // Space out extractor requests so a new outbound IP is less likely to
+      // hit YouTube's rate limit immediately.
+      "--sleep-requests",
+      "2",
       // YouTube now requires an external JavaScript runtime for challenge
       // solving. Node is already a runtime dependency of the worker.
       "--js-runtimes",
@@ -373,8 +377,11 @@ async function downloadYouTube(input: {
         break;
       } catch (error) {
         lastError = error;
-        if (error instanceof CommandExecutionError && /sign in to confirm|not a bot|bot detection/i.test(error.stderr)) {
+        if (error instanceof CommandExecutionError && /HTTP Error 429|Too Many Requests|sign in to confirm|not a bot|bot detection/i.test(error.stderr)) {
           botBlockError ??= error;
+          // A rate-limited IP cannot be fixed by trying more player clients.
+          // Retrying here only adds requests and extends the block.
+          break;
         }
       }
     }
