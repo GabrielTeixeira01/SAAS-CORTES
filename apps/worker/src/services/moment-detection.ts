@@ -327,13 +327,26 @@ export class OllamaMomentDetectionService {
       );
       try {
         if (!text.trim()) throw new Error("AI provider returned an empty response");
+        // Accept the provider's candidate list before enforcing the 30-second
+        // editorial minimum. Models occasionally return one short teaser
+        // alongside valid moments; rejecting the whole response wastes a
+        // collection round and can make an otherwise usable job fail.
         const parsed = parseViralAnalysis(text, {
           videoDurationSeconds: input.durationSeconds,
-          minimumMoments: input.minimumCount,
+          minimumMoments: 1,
           maximumMoments: input.count,
+          minimumClipSeconds: 0,
         });
+        const eligible = parsed.filter((moment) =>
+          moment.endTimestamp - moment.startTimestamp >= 30,
+        );
+        if (eligible.length < input.minimumCount) {
+          throw new Error(
+            `Provider returned ${eligible.length} valid 30-90s moments; expected at least ${input.minimumCount}`,
+          );
+        }
         const refined = refineToSpeechBoundaries(
-          parsed,
+          eligible,
           input.transcript,
           input.durationSeconds,
         );

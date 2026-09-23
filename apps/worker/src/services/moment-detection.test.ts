@@ -138,6 +138,18 @@ describe("Ollama moment detection", () => {
     warn.mockRestore();
   });
 
+  it("ignores a short teaser when the provider also returns valid moments", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      message: { content: JSON.stringify({
+        moments: [{ ...moments[0], start_timestamp: 450, end_timestamp: 455.91 }, ...moments.slice(0, 3)],
+      }) },
+    }));
+    const service = new OllamaMomentDetectionService(testEnv(), { fetch: fetchMock });
+
+    await expect(service.selectViralMoments({ transcript, durationSeconds: 500, count: 4 }))
+      .resolves.toHaveLength(3);
+  });
+
   it("keeps collecting distinct candidates instead of finishing with four", async () => {
     let call = 0;
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
