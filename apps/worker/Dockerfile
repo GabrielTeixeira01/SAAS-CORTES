@@ -10,8 +10,8 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --include=dev
 COPY apps/worker ./apps/worker
 RUN npm run db:generate
-RUN npm run build -w @clipforge/database \
-    && npm run build -w @clipforge/shared \
+RUN npm run build -w @clipforge/shared \
+    && npm run build -w @clipforge/database \
     && npm run build -w @clipforge/storage \
     && npm run build -w @clipforge/queue \
     && npm run build -w @clipforge/video \
