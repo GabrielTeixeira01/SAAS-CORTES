@@ -963,6 +963,7 @@ export function Dashboard() {
 
   async function processFile() {
     if (!file) return;
+    let createdProjectId: string | undefined;
     generationAbortRef.current?.abort();
     const controller = new AbortController();
     generationAbortRef.current = controller;
@@ -974,6 +975,7 @@ export function Dashboard() {
         file.name.replace(/\.[^.]+$/, ""),
         controller.signal,
       );
+      createdProjectId = nextProject.id;
       ensureNotAborted(controller.signal);
       setProject(nextProject);
       replaceAppNavigation({
@@ -1024,7 +1026,10 @@ export function Dashboard() {
         jobId: nextJob.id,
       });
     } catch (submitError) {
-      if (isAbortError(submitError)) return;
+      if (isAbortError(submitError)) {
+        if (createdProjectId) await api.deleteProject(createdProjectId).catch(() => undefined);
+        return;
+      }
       if (
         submitError instanceof ApiRequestError &&
         submitError.code === "INSUFFICIENT_CREDITS"
@@ -1061,12 +1066,14 @@ export function Dashboard() {
     generationAbortRef.current?.abort();
     const controller = new AbortController();
     generationAbortRef.current = controller;
+    let createdProjectId: string | undefined;
     try {
       const sourceName = parsedUrl.hostname.replace(/^www\./, "");
       const nextProject = await createProject(
         `Vídeo de ${sourceName}`,
         controller.signal,
       );
+      createdProjectId = nextProject.id;
       ensureNotAborted(controller.signal);
       setProject(nextProject);
       replaceAppNavigation({
@@ -1109,7 +1116,10 @@ export function Dashboard() {
         jobId: result.job.id,
       });
     } catch (submitError) {
-      if (isAbortError(submitError)) return;
+      if (isAbortError(submitError)) {
+        if (createdProjectId) await api.deleteProject(createdProjectId).catch(() => undefined);
+        return;
+      }
       if (
         submitError instanceof ApiRequestError &&
         submitError.code === "INSUFFICIENT_CREDITS"

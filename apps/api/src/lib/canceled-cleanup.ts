@@ -1,6 +1,7 @@
 import {
   ClipStatus,
   ProcessingJobStatus,
+  ProjectStatus,
   VideoStatus,
   prisma,
 } from "@clipforge/database";
@@ -28,6 +29,7 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
     },
     select: {
       id: true,
+      projectId: true,
       sourceStorageKey: true,
       transcriptStorageKey: true,
       clips: {
@@ -84,6 +86,24 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
       where: { id: { in: canceledClips.map((clip) => clip.id) }, status: ClipStatus.CANCELED },
     }),
   ]);
+
+  // Removing the canceled source also cascades its jobs and clips. Do not
+  // leave an empty project card behind in the user's library.
+  const projectIds = [...new Set(canceledVideos.map((video) => video.projectId))];
+  if (projectIds.length > 0) {
+    await prisma.project.updateMany({
+      where: {
+        id: { in: projectIds },
+        userId,
+        status: ProjectStatus.ACTIVE,
+        archivedAt: null,
+        videos: { none: {} },
+        clips: { none: {} },
+        musicUploads: { none: {} },
+      },
+      data: { status: ProjectStatus.ARCHIVED, archivedAt: new Date() },
+    });
+  }
 
   return { videos: videoDelete.count, clips: clipDelete.count };
 }
