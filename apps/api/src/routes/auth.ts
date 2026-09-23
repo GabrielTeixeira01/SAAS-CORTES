@@ -7,6 +7,7 @@ import {
   prisma,
 } from "@clipforge/database";
 import { AppError } from "@clipforge/shared";
+import { consumeGoogleHandoff, createGoogleHandoff } from "@clipforge/queue";
 import { z } from "zod";
 import { getEnv } from "../config/env.js";
 import { normalizeAvatarDataUrl } from "../lib/avatar.js";
@@ -987,12 +988,25 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       select: { id: true },
     });
     const user = await createOrUpdateUser({ provider: AuthProvider.GOOGLE, providerUserId: profile.sub, email: profile.email.toLowerCase(), ...(profile.name ? { name: profile.name } : {}), ...(profile.picture ? { avatarUrl: profile.picture } : {}), verified: true });
-    const token = await createUserSession(user.id, user.authVersion, env);
-    const destination = new URL(env.WEB_URL); destination.searchParams.set("auth", "google"); if (!existingGoogleUser) destination.searchParams.set("signup", "1");
-    reply.header("set-cookie", [
-      `clipforge_oauth_state=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0; Priority=High${env.NODE_ENV === "production" ? "; Secure" : ""}`,
-      sessionCookie(token, env.AUTH_SESSION_TTL_HOURS, env.NODE_ENV === "production"),
-    ]);
+    const ticket = await createGoogleHandoff(user.id);
+    const destination = new URL(env.WEB_URL);
+    destination.hash = new URLSearchParams({
+      auth: "google",
+      handoff: ticket,
+      ...(!existingGoogleUser ? { signup: "1" } : {}),
+    }).toString();
+    reply.header("referrer-policy", "no-referrer");
+    reply.header("set-cookie", `clipforge_oauth_state=; HttpOnly; SameSite=Lax; Path=/v1/auth/google; Max-Age=0; Priority=High${env.NODE_ENV === "production" ? "; Secure" : ""}`);
     return reply.redirect(destination.toString());
+  });
+
+  app.post("/google/exchange", { config: { auth: false, rateLimit: { max: 20, timeWindow: "15 minutes" } } }, async (request, reply) => {
+    const env = localAuthEnv();
+    const { ticket } = z.object({ ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).parse(request.body);
+    const userId = await consumeGoogleHandoff(ticket);
+    if (!userId) throw new AppError("UNAUTHORIZED", "O login com Google expirou. Tente novamente.", 401);
+    const user = await prisma.user.findFirst({ where: { id: userId, deletedAt: null } });
+    if (!user) throw new AppError("UNAUTHORIZED", "Conta não encontrada.", 401);
+    return authenticatedReply(reply, user, env);
   });
 };

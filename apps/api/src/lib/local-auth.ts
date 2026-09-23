@@ -50,13 +50,11 @@ export function cookieValue(header: string | undefined, name: string) {
 
 export function sessionCookie(token: string, ttlHours: number, secure: boolean) {
   const maxAge = Math.max(1, Math.floor(ttlHours * 60 * 60));
-  const sameSite = secure ? "None" : "Lax";
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${maxAge}; Priority=High${secure ? "; Secure" : ""}`;
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}; Priority=High${secure ? "; Secure" : ""}`;
 }
 
 export function expiredSessionCookie(secure: boolean) {
-  const sameSite = secure ? "None" : "Lax";
-  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=0; Priority=High${secure ? "; Secure" : ""}`;
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Priority=High${secure ? "; Secure" : ""}`;
 }
 
 export function createSessionToken() {

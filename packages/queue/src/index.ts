@@ -1,5 +1,6 @@
 import { Queue, type JobsOptions } from "bullmq";
 import { Redis } from "ioredis";
+import { createHash, randomBytes } from "node:crypto";
 import {
   VIDEO_PROCESSING_QUEUE,
   type ExportClipJobData,
@@ -65,6 +66,20 @@ function getProducerConnection(): Redis {
     lazyConnect: true,
   });
   return producerConnection;
+}
+
+const googleHandoffKey = (ticket: string) =>
+  `auth:google-handoff:${createHash("sha256").update(ticket).digest("hex")}`;
+
+/** Single-use, short-lived bridge from Google's API callback to the web origin. */
+export async function createGoogleHandoff(userId: string): Promise<string> {
+  const ticket = randomBytes(32).toString("base64url");
+  await getProducerConnection().set(googleHandoffKey(ticket), userId, "EX", 300, "NX");
+  return ticket;
+}
+
+export async function consumeGoogleHandoff(ticket: string): Promise<string | null> {
+  return getProducerConnection().getdel(googleHandoffKey(ticket));
 }
 
 /** Shared provider cooldown survives worker restarts; keys contain only hashes. */

@@ -72,7 +72,10 @@ type AuthPayload = Record<string, unknown> & {
   error?: { code?: string; message?: string; details?: unknown };
 };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333";
+const apiUrl = "/api";
+// Google's registered callback remains on the API host, where the OAuth
+// state cookie was created. The resulting session is exchanged on this host.
+const googleLoginUrl = `${(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333").replace(/\/$/, "")}/v1/auth/google`;
 function safeLegalUrl(value: string | undefined, fallback: string): string {
   const candidate = value?.trim();
   if (!candidate) return fallback;
@@ -586,7 +589,7 @@ function AuthDialog({
               disabled={busy}
               onClick={() => {
                 setBusy(true);
-                router.push(`${apiUrl}/v1/auth/google`);
+                router.push(googleLoginUrl);
               }}
             >
               <svg
@@ -658,7 +661,7 @@ function AuthDialog({
                 className="auth-google-continue"
                 type="button"
                 disabled={busy}
-                onClick={() => router.push(`${apiUrl}/v1/auth/google`)}
+                onClick={() => router.push(googleLoginUrl)}
               >
                 <svg
                   className="auth-google-logo"
@@ -951,7 +954,7 @@ function AuthDialog({
             Ainda não tem conta?{" "}
             <button
               type="button"
-              onClick={() => router.push(`${apiUrl}/v1/auth/google`)}
+              onClick={() => router.push(googleLoginUrl)}
             >
               Cadastre-se grátis
             </button>
@@ -1064,6 +1067,7 @@ export function Providers({ children }: { children: ReactNode }) {
     null,
   );
   const [signupWelcome, setSignupWelcome] = useState<SignupWelcome>();
+  const initialSessionStarted = useRef(false);
 
   const save = useCallback(
     (session: Session, type: "login" | "register" | "google" = "login") => {
@@ -1140,6 +1144,8 @@ export function Providers({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (initialSessionStarted.current) return;
+    initialSessionStarted.current = true;
     // Remove credentials left by the previous localStorage-based session flow.
     try {
       window.localStorage.removeItem("clipforge.session-token.v1");
@@ -1150,9 +1156,13 @@ export function Providers({ children }: { children: ReactNode }) {
 
     const url = new URL(window.location.href);
     const fragmentParams = new URLSearchParams(url.hash.slice(1));
-    const googleCallback = url.searchParams.get("auth") === "google";
+    const googleCallback =
+      fragmentParams.get("auth") === "google" ||
+      url.searchParams.get("auth") === "google";
+    const googleHandoff = fragmentParams.get("handoff");
     const googleSignup =
-      googleCallback && url.searchParams.get("signup") === "1";
+      googleCallback &&
+      (fragmentParams.get("signup") === "1" || url.searchParams.get("signup") === "1");
     const fragmentResetToken = fragmentParams.get("reset_token");
     const legacyResetToken = url.searchParams.get("reset_token");
     const resetToken = fragmentResetToken ?? legacyResetToken;
@@ -1175,6 +1185,11 @@ export function Providers({ children }: { children: ReactNode }) {
     }
     if (fragmentResetToken) {
       fragmentParams.delete("reset_token");
+    }
+    if (googleCallback) {
+      fragmentParams.delete("auth");
+      fragmentParams.delete("handoff");
+      fragmentParams.delete("signup");
     }
     if (verificationToken) fragmentParams.delete("verify_email_token");
     const remainingFragment = fragmentParams.toString();
@@ -1222,6 +1237,9 @@ export function Providers({ children }: { children: ReactNode }) {
         }
       }
       try {
+        if (googleHandoff) {
+          await authRequest("google/exchange", { ticket: googleHandoff });
+        }
         const response = await fetch(`${apiUrl}/v1/auth/me`, {
           credentials: "include",
           cache: "no-store",
@@ -1246,8 +1264,17 @@ export function Providers({ children }: { children: ReactNode }) {
             }
           }, 850);
         }
-      } catch {
-        if (!verificationToken && !verificationFailed) setAuthAnimation(null);
+      } catch (error) {
+        if (googleCallback) {
+          setAuthAnimation({
+            type: "google",
+            title: "Não foi possível entrar com Google",
+            subtitle: error instanceof Error ? error.message : "Tente novamente.",
+          });
+          window.setTimeout(() => setAuthAnimation(null), 3_000);
+        } else if (!verificationToken && !verificationFailed) {
+          setAuthAnimation(null);
+        }
         setUser(undefined);
       } finally {
         setReady(true);

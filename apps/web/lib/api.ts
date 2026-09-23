@@ -93,9 +93,7 @@ export type CursorPage<T> = {
   nextCursor: string | null;
 };
 
-const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333"
-).replace(/\/$/, "");
+const API_URL = "/api";
 
 function abortedUploadError(): DOMException {
   return new DOMException("Upload cancelado.", "AbortError");
@@ -242,8 +240,10 @@ function normalizeJob(job: ApiJob): ProcessingJob {
   const errorCode = job.errorCode ?? job.error?.code ?? null;
   const rawErrorMessage = job.errorMessage ?? job.error?.message ?? null;
   const friendlyErrorMessage =
-    errorCode === "YTDLP_DOWNLOAD_FAILED"
-      ? "Não foi possível baixar o vídeo pela plataforma de origem. Verifique o link ou tente enviar o arquivo diretamente."
+    errorCode === "YTDLP_BOT_BLOCKED"
+      ? "O YouTube bloqueou os downloads feitos pelo servidor. Tentar outro link não deve resolver; entre em contato com o suporte."
+      : errorCode === "YTDLP_DOWNLOAD_FAILED"
+      ? "O servidor não conseguiu baixar este vídeo do YouTube. Consulte o suporte com o horário da tentativa para identificar a causa."
       : rawErrorMessage;
   return {
     id: job.id,

@@ -267,7 +267,6 @@ async function downloadYouTube(input: {
     const commonArgs = [
       "--no-playlist",
       "--no-progress",
-      "--no-warnings",
       "--force-overwrites",
       // YouTube now requires an external JavaScript runtime for challenge
       // solving. Node is already a runtime dependency of the worker.
@@ -362,6 +361,7 @@ async function downloadYouTube(input: {
       ...commonArgs,
     ]);
     let lastError: unknown;
+    let botBlockError: CommandExecutionError | undefined;
     for (const args of attempts) {
       try {
         await runCommand(
@@ -373,9 +373,17 @@ async function downloadYouTube(input: {
         break;
       } catch (error) {
         lastError = error;
+        if (error instanceof CommandExecutionError && /sign in to confirm|not a bot|bot detection/i.test(error.stderr)) {
+          botBlockError ??= error;
+        }
       }
     }
-    if (lastError) throw lastError;
+    if (lastError) {
+      if (botBlockError) {
+        throw new PipelineError("YTDLP_BOT_BLOCKED", botBlockError.message, false, botBlockError);
+      }
+      throw lastError;
+    }
   } catch (error) {
     if (!(error instanceof CommandExecutionError)) throw error;
     throw new PipelineError(
