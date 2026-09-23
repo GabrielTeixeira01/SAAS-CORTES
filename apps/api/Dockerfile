@@ -10,6 +10,7 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --include=dev
 COPY apps/api ./apps/api
 RUN npm run db:generate
+# Keep the API image rebuildable when shared database runtime configuration changes.
 RUN npm run build -w @clipforge/shared \
     && npm run build -w @clipforge/database \
     && npm run build -w @clipforge/storage \
