@@ -45,7 +45,7 @@ export const requestVideoUploadSchema = z.object({
 
 export const completeVideoUploadSchema = z.object({
   etag: z.string().trim().min(1).max(512).optional(),
-  requestedClipCount: z.coerce.number().int().min(5).max(12).default(12),
+  requestedClipCount: z.coerce.number().int().min(5).max(12).default(5),
   outputWidth: z.coerce.number().int().positive().max(3840).optional(),
   outputHeight: z.coerce.number().int().positive().max(3840).optional(),
   trimStartSeconds: z.coerce.number().min(0).optional(),
@@ -86,7 +86,7 @@ export const videoUrlMetadataSchema = z.object({
 export const ingestVideoFromUrlSchema = z.object({
   url: videoUrlMetadataSchema.shape.url,
   title: z.string().trim().min(1).max(255).optional(),
-  requestedClipCount: z.coerce.number().int().min(5).max(12).default(12),
+  requestedClipCount: z.coerce.number().int().min(5).max(12).default(5),
   outputWidth: z.coerce.number().int().positive().max(3840).optional(),
   outputHeight: z.coerce.number().int().positive().max(3840).optional(),
   trimStartSeconds: z.coerce.number().min(0).optional(),

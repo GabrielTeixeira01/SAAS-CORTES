@@ -563,7 +563,7 @@ export class ApiClient {
       `/v1/projects/${projectId}/videos/${videoId}/complete`,
       {
         method: "POST",
-        body: JSON.stringify({ requestedClipCount: 12, ...options }),
+        body: JSON.stringify({ requestedClipCount: 5, ...options }),
         signal,
       },
     );
@@ -580,7 +580,7 @@ export class ApiClient {
       `/v1/projects/${projectId}/videos/from-url`,
       {
         method: "POST",
-        body: JSON.stringify({ url, requestedClipCount: 12, ...options }),
+        body: JSON.stringify({ url, requestedClipCount: 5, ...options }),
         signal,
       },
     );

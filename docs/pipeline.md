@@ -11,7 +11,7 @@ O worker consome dois tipos de job: `process-video` para o fluxo completo e `exp
 
 Uploads a partir de 16 MiB usam multipart com partes de 10 MiB. O navegador envia até três partes em paralelo e tenta novamente apenas a parte interrompida, até três vezes. O CORS do bucket deve aceitar `PUT` e expor o header `ETag`, usado para concluir o multipart.
 
-Para manter 5–12 sugestões distintas de pelo menos 30 segundos, a fonte precisa ter no mínimo `quantidade_solicitada × 30s` (360s no fluxo padrão de 12 clipes).
+Para manter 5–12 sugestões distintas de pelo menos 30 segundos, a fonte precisa ter no mínimo `quantidade_solicitada × 30s` (150s no fluxo padrão de 5 clipes).
 
 Comando equivalente do probe:
 
