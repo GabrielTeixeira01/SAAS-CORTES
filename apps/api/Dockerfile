@@ -24,7 +24,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3333
+# Railway proxies public traffic to the exposed container port. Keep this
+# aligned with Railway's runtime PORT so the API and OAuth callback are reachable.
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
 WORKDIR /app
 
 COPY --from=build --chown=node:node /app/package.json ./package.json
@@ -34,8 +36,8 @@ COPY --from=build --chown=node:node /app/apps/api/package.json ./apps/api/packag
 COPY --from=build --chown=node:node /app/packages ./packages
 
 USER node
-EXPOSE 3333
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=8s --start-period=30s --retries=3 \
-    CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3333}/ready`).then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
+    CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 8080}/ready`).then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))"]
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/api/dist/server.js"]
