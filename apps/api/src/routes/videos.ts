@@ -611,7 +611,7 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     return { video: presentVideo(video) };
   });
 
-  fastify.get("/videos/:videoId/source-url", async (request) => {
+  fastify.get("/videos/:videoId/source-url", async (request, reply) => {
     const env = getEnv();
     const user = requireCurrentUser(request);
     const { videoId } = parseWith(videoParamsSchema, request.params);
@@ -633,6 +633,7 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       disposition: "inline",
       downloadFilename: video.originalFilename ?? "source.mp4",
     });
+    reply.header("cache-control", "private, no-store");
     return { url: signed.url, expiresAt: signed.expiresAt };
   });
 };

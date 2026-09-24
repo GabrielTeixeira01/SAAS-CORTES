@@ -464,7 +464,7 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
-  fastify.get("/clips/:clipId/download-url", async (request) => {
+  fastify.get("/clips/:clipId/download-url", async (request, reply) => {
     const env = getEnv();
     const user = requireCurrentUser(request);
     const { clipId } = parseWith(clipParamsSchema, request.params);
@@ -486,10 +486,11 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
       { event: "clip_download", kind: "single", userId: user.id, projectId: clip.projectId, clipId },
       "clip download requested",
     );
+    reply.header("cache-control", "private, no-store");
     return { url: signed.url, expiresAt: signed.expiresAt };
   });
 
-  fastify.get("/clips/:clipId/preview-url", async (request) => {
+  fastify.get("/clips/:clipId/preview-url", async (request, reply) => {
     const env = getEnv();
     const user = requireCurrentUser(request);
     const { clipId } = parseWith(clipParamsSchema, request.params);
@@ -507,6 +508,7 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
       downloadFilename: `${clip.title ?? `clip-${clip.ordinal}`}.mp4`,
       disposition: "inline",
     });
+    reply.header("cache-control", "private, no-store");
     return { url: signed.url, expiresAt: signed.expiresAt };
   });
 
