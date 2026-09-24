@@ -306,6 +306,20 @@ async function downloadYouTube(input: {
       : input.env.YTDLP_POT_PROVIDER_HOME
         ? `youtubepot-bgutilscript:server_home=${input.env.YTDLP_POT_PROVIDER_HOME}`
         : undefined;
+    // Try public clients first. They do not depend on account cookies and can
+    // still work when YouTube has challenged the default client on a hosting
+    // provider IP. web_embedded is limited to embeddable videos; android_vr is
+    // a useful token-free fallback for most other public videos.
+    attempts.push([
+      "--extractor-args",
+      "youtube:player_client=web_embedded",
+      ...commonArgs,
+    ]);
+    attempts.push([
+      "--extractor-args",
+      "youtube:player_client=android_vr",
+      ...commonArgs,
+    ]);
     if (potProviderExtractorArg) {
       // Prefer a logged-out session. Account cookies rotate frequently and a
       // stale account session can cause YouTube to reject the request before
@@ -324,46 +338,9 @@ async function downloadYouTube(input: {
         "youtube:player_client=default,web_embedded;fetch_pot=always",
         ...commonArgs,
       ]);
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=mweb",
-        ...authenticatedArgs,
-      ]);
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=mweb",
-        ...commonArgs,
-      ]);
-      // The embedded client is intentionally attempted without account
-      // cookies.  It does not require a GVS PO token for public, embeddable
-      // videos and can still work when YouTube rejects the Railway IP/account
-      // session before the provider gets a chance to supply a token.
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=web_embedded",
-        ...commonArgs,
-      ]);
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=web_safari",
-        ...commonArgs,
-      ]);
     }
-    attempts.push(authenticatedArgs);
+    if (cookiesPath) attempts.push(authenticatedArgs);
     attempts.push(commonArgs);
-    attempts.push([
-      "--extractor-args",
-      "youtube:player_client=web_embedded",
-      ...commonArgs,
-    ]);
     let lastError: unknown;
     let botBlockError: CommandExecutionError | undefined;
     for (const args of attempts) {
@@ -379,9 +356,9 @@ async function downloadYouTube(input: {
         lastError = error;
         if (error instanceof CommandExecutionError && /HTTP Error 429|Too Many Requests|sign in to confirm|not a bot|bot detection/i.test(error.stderr)) {
           botBlockError ??= error;
-          // A rate-limited IP cannot be fixed by trying more player clients.
-          // Retrying here only adds requests and extends the block.
-          break;
+          // A challenge can be specific to the selected player client. Keep
+          // trying the small, bounded fallback list instead of preventing the
+          // public embedded/VR clients from getting a chance to succeed.
         }
       }
     }
