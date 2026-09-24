@@ -658,6 +658,13 @@ export class ApiClient {
     return response.url;
   }
 
+  async getClipPreviewUrl(clipId: string): Promise<string> {
+    const response = await this.request<{ url: string }>(
+      `/v1/clips/${clipId}/preview-url`,
+    );
+    return response.url;
+  }
+
   getProjectClipsDownloadUrl(projectId: string): string {
     return `${API_URL}/v1/projects/${encodeURIComponent(projectId)}/clips/download-all`;
   }

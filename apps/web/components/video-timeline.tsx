@@ -130,6 +130,7 @@ export function VideoTimeline({ sourceUrl, clips, durationMs = 0, onDuration, ge
             preload="metadata"
             playsInline
             onLoadedMetadata={(event) => {
+              setPlaybackError(undefined);
               if (selectedClip) {
                 event.currentTarget.currentTime = 0;
                 void event.currentTarget.play().catch(() =>

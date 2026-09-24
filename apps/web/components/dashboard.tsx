@@ -2574,7 +2574,7 @@ export function Dashboard() {
               clips={clips}
               durationMs={video?.durationMs ?? durationMs}
               onDuration={setDurationMs}
-              getClipPreviewUrl={(clipId) => api.getDownloadUrl(clipId)}
+              getClipPreviewUrl={(clipId) => api.getClipPreviewUrl(clipId)}
             />
 
             <section className="clips-section">

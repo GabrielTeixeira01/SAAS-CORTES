@@ -489,6 +489,27 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
     return { url: signed.url, expiresAt: signed.expiresAt };
   });
 
+  fastify.get("/clips/:clipId/preview-url", async (request) => {
+    const env = getEnv();
+    const user = requireCurrentUser(request);
+    const { clipId } = parseWith(clipParamsSchema, request.params);
+    const query = parseWith(signedUrlQuerySchema, request.query);
+    const clip = await findOwnedClip(user.id, clipId);
+    if (clip.status !== ClipStatus.READY || !clip.outputStorageKey) {
+      throw new AppError("INVALID_VIDEO_STATE", "Rendered clip is not ready", 409);
+    }
+    const signed = await storage.createPresignedDownload({
+      key: clip.outputStorageKey,
+      expiresInSeconds: Math.min(
+        query.expiresIn ?? env.DOWNLOAD_URL_TTL_SECONDS,
+        env.DOWNLOAD_URL_TTL_SECONDS,
+      ),
+      downloadFilename: `${clip.title ?? `clip-${clip.ordinal}`}.mp4`,
+      disposition: "inline",
+    });
+    return { url: signed.url, expiresAt: signed.expiresAt };
+  });
+
   fastify.get("/clips/:clipId/share-file", async (request, reply) => {
     const user = requireCurrentUser(request);
     const { clipId } = parseWith(clipParamsSchema, request.params);
