@@ -96,7 +96,8 @@ export async function requestRapidApiYouTubeDownload(input: {
   }
 
   const progressUrl = requireProviderUrl(started.data.progress_url, "progress");
-  const maxPolls = input.maxPolls ?? 150;
+  // Do not leave a queue slot looking active forever when the provider stalls.
+  const maxPolls = input.maxPolls ?? 90;
   const pollIntervalMs = input.pollIntervalMs ?? 2_000;
   for (let attempt = 0; attempt < maxPolls; attempt += 1) {
     if (pollIntervalMs > 0) {

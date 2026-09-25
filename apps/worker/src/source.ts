@@ -188,6 +188,7 @@ async function fetchToFile(input: {
   maxBytes: number;
   trustedUrl?: boolean;
   signal?: AbortSignal;
+  absoluteTimeoutMs?: number;
 }): Promise<{ contentType: string; finalUrl: URL }> {
   const validateTrustedUrl = (value: string): URL => {
     const url = new URL(value);
@@ -198,7 +199,9 @@ async function fetchToFile(input: {
   };
   let resolved = input.trustedUrl ? undefined : await resolvePublicRemoteUrl(input.url);
   let current = input.trustedUrl ? validateTrustedUrl(input.url) : resolved!.url;
-  const absoluteTimeout = AbortSignal.timeout(2 * 60 * 60 * 1_000);
+  const absoluteTimeout = AbortSignal.timeout(
+    input.absoluteTimeoutMs ?? 2 * 60 * 60 * 1_000,
+  );
   const signal = input.signal
     ? AbortSignal.any([input.signal, absoluteTimeout])
     : absoluteTimeout;
@@ -434,7 +437,6 @@ export async function downloadSource(input: {
   }
   const publicUrl = (await resolvePublicRemoteUrl(input.source.url)).url;
   if (isYouTubeUrl(publicUrl.href)) {
-    let providerFailure: PipelineError | undefined;
     if (input.env.RAPIDAPI_YOUTUBE_KEY) {
       try {
         const providerUrl = await requestRapidApiYouTubeDownload({
@@ -446,6 +448,7 @@ export async function downloadSource(input: {
           url: providerUrl,
           destination,
           maxBytes: input.env.MAX_UPLOAD_BYTES,
+          absoluteTimeoutMs: 15 * 60_000,
           ...(input.signal ? { signal: input.signal } : {}),
         });
         if (downloaded.contentType !== "video/mp4") {
@@ -463,7 +466,7 @@ export async function downloadSource(input: {
       } catch (error) {
         await unlink(destination).catch(() => undefined);
         if (input.signal?.aborted) throw error;
-        providerFailure =
+        const providerFailure =
           error instanceof PipelineError
             ? error
             : new PipelineError(
@@ -480,30 +483,18 @@ export async function downloadSource(input: {
             retryable: providerFailure.retryable,
           }),
         );
-        // The provider is optional. Quota, outages, or unsupported videos fall
-        // back to the existing yt-dlp strategy.
-      }
-    }
-    try {
-      await downloadYouTube({
-        url: publicUrl.href,
-        destination,
-        env: input.env,
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
-    } catch (error) {
-      // When both methods fail, report the primary provider failure. Otherwise
-      // users only see yt-dlp's bot-block message and the actionable provider
-      // error is lost.
-      if (
-        providerFailure &&
-        error instanceof PipelineError &&
-        error.code === "YTDLP_BOT_BLOCKED"
-      ) {
+        // When the provider is configured it is authoritative. Falling back to
+        // yt-dlp here previously caused several eight-hour attempts and made a
+        // failed import look as if it were downloading forever.
         throw providerFailure;
       }
-      throw error;
     }
+    await downloadYouTube({
+      url: publicUrl.href,
+      destination,
+      env: input.env,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
     return {
       path: destination,
       downloadedFromUrl: true,
