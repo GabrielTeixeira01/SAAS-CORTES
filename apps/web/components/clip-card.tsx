@@ -19,6 +19,7 @@ import {
   Youtube,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { ApiClient } from "@/lib/api";
 import { isJobComplete, isJobFailed } from "@/lib/format";
@@ -99,6 +100,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
     clip.captions ?? { enabled: true, presetId: "KARAOKE" },
   );
   const [previewUrl, setPreviewUrl] = useState<string>();
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [busy, setBusy] = useState<"preview" | "export" | "download" | "rename" | "share">();
   const [message, setMessage] = useState<string>();
   const [renaming, setRenaming] = useState(false);
@@ -152,12 +154,32 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
     }
   }
 
+  async function openPreview() {
+    const url = await ensurePreview();
+    if (url) setPreviewOpen(true);
+  }
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void ensurePreview(false, true);
     // Load every newly rendered revision instead of keeping the previous signed URL.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clip.id, clip.output?.renderedAt]);
+
+  useEffect(() => {
+    if (!previewOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewOpen(false);
+    };
+    document.addEventListener("keydown", closeWithEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", closeWithEscape);
+    };
+  }, [previewOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen && !shareMenuOpen) return;
@@ -353,11 +375,14 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
       <div
         className="opus-clip-thumb"
         style={{ aspectRatio: `${outputWidth} / ${outputHeight}` }}
-        onClick={() => void ensurePreview()}
+        onClick={() => void openPreview()}
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
-          if (event.key === "Enter") void ensurePreview();
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            void openPreview();
+          }
         }}
       >
         <div className="opus-clip-timecodes">
@@ -380,15 +405,14 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
         {previewUrl ? (
           <video
             src={previewUrl}
-            controls
-            controlsList="nofullscreen noremoteplayback"
+            muted
             disablePictureInPicture
             disableRemotePlayback
             playsInline
-            preload="auto"
+            preload="metadata"
+            tabIndex={-1}
+            aria-hidden="true"
             style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0, zIndex: 3 }}
-            onClick={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.preventDefault()}
             onLoadedMetadata={(event) => {
               const preview = event.currentTarget;
               if (Number.isFinite(preview.duration) && preview.duration > 1) {
@@ -402,7 +426,7 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
             className="opus-clip-play"
             onClick={(event) => {
               event.stopPropagation();
-              void ensurePreview();
+              void openPreview();
             }}
             disabled={busy === "preview"}
           >
@@ -581,6 +605,51 @@ export function ClipCard({ clip, durationMs, api, editing, onEditingChange, onUp
       </div>
 
       {message ? <p className="opus-clip-message">{message}</p> : null}
+
+      {previewOpen && previewUrl
+        ? createPortal(
+            <div
+              className="clip-lightbox-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) setPreviewOpen(false);
+              }}
+            >
+              <section
+                className="clip-lightbox"
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Prévia de ${clip.title}`}
+              >
+                <header className="clip-lightbox-head">
+                  <div>
+                    <strong>{clip.title}</strong>
+                    <span>
+                      {formatTimeCode(clip.startMs)}–{formatTimeCode(clip.endMs)} · {outputAspect}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOpen(false)}
+                    aria-label="Fechar vídeo"
+                  >
+                    <X size={20} />
+                  </button>
+                </header>
+                <div className="clip-lightbox-player">
+                  <video
+                    src={previewUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    preload="metadata"
+                  />
+                </div>
+              </section>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {editing ? (
         <ClipStudio api={api} clip={clip} startMs={startMs} endMs={endMs}

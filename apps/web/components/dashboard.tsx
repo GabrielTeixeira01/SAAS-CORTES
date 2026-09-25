@@ -56,7 +56,6 @@ import { GenerationDemo } from "./generation-demo";
 import { MusicPicker } from "./music-picker";
 import { ProcessingStatus } from "./processing-status";
 import { AccountControl, useSessionAuth } from "./providers";
-import { VideoTimeline } from "./video-timeline";
 
 type InputMode = "file" | "url";
 type MainTab = "home" | "create" | "projects";
@@ -2561,17 +2560,6 @@ export function Dashboard() {
                 <X size={16} /> {error}
               </div>
             ) : null}
-            <VideoTimeline
-              key={video?.id}
-              clips={clips}
-              thumbnailUrl={
-                restoredVideoPreview?.kind === "image"
-                  ? restoredVideoPreview.source
-                  : undefined
-              }
-              getClipPreviewUrl={(clipId) => api.getClipPreviewUrl(clipId)}
-            />
-
             <section className="clips-section">
               <div className="section-heading section-heading-inline">
                 <div>

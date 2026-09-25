@@ -1299,6 +1299,118 @@ a {
   box-shadow: 0 12px 32px rgba(124, 58, 237, 0.6);
 }
 
+.clip-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 3, 5, 0.88);
+  backdrop-filter: blur(12px);
+  animation: clip-lightbox-in 160ms ease-out;
+}
+
+.clip-lightbox {
+  display: flex;
+  width: min(94vw, 980px);
+  max-height: 94vh;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 18px;
+  background: #08080b;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72);
+}
+
+.clip-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.clip-lightbox-head > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.clip-lightbox-head strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clip-lightbox-head span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.clip-lightbox-head button {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.clip-lightbox-player {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  place-items: center;
+  background: #000;
+}
+
+.clip-lightbox-player video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(94vh - 63px);
+  object-fit: contain;
+}
+
+@keyframes clip-lightbox-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .clip-lightbox-backdrop {
+    padding: 0;
+  }
+
+  .clip-lightbox {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .clip-lightbox-head {
+    padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+  }
+
+  .clip-lightbox-player video {
+    max-height: calc(100dvh - 62px - env(safe-area-inset-top));
+  }
+}
+
 /* Thumbnail-first highlight timeline: videos are loaded only after a user click. */
 .timeline-gallery-card {
   overflow: hidden;
