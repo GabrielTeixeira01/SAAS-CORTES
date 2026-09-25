@@ -20,10 +20,10 @@ describe("duration-aware clip count", () => {
     expect(resolveTargetClipCount(6, 90)).toBe(3);
   });
 
-  it("drops weak extras without discarding the six base selections", () => {
+  it("keeps every valid duration-aware extra selected by the AI", () => {
     const moments = [90, 85, 80, 78, 75, 72, 70, 69].map((score) => ({ score }) as ViralMoment);
     expect(keepStrongAutomaticExtras(moments, true).map((moment) => moment.score))
-      .toEqual([90, 85, 80, 78, 75, 72, 70]);
+      .toEqual([90, 85, 80, 78, 75, 72, 70, 69]);
     expect(keepStrongAutomaticExtras(moments, false)).toHaveLength(8);
   });
 });

@@ -1,7 +1,6 @@
 import type { ViralMoment } from "@clipforge/video";
 
 const defaultClipCount = 6;
-const minimumExtraScore = 70;
 
 export function resolveTargetClipCount(requestedClipCount: number, durationSeconds: number): number {
   // The public UI requests six by default. Other counts remain explicit overrides.
@@ -13,9 +12,10 @@ export function resolveTargetClipCount(requestedClipCount: number, durationSecon
 
 export function keepStrongAutomaticExtras(
   moments: readonly ViralMoment[],
-  automaticExtras: boolean,
+  _automaticExtras: boolean,
 ): ViralMoment[] {
-  if (!automaticExtras) return [...moments];
-  // Moments are ranked by score. Never pad a long video's result with weak extras.
-  return moments.filter((moment, index) => index < defaultClipCount || moment.score >= minimumExtraScore);
+  // Every moment has already passed the AI's editorial and 30–90s validation.
+  // Do not silently reduce long videos back to the six default clips based on
+  // a second score threshold; the requested duration-aware target is explicit.
+  return [...moments];
 }
