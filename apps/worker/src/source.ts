@@ -434,6 +434,7 @@ export async function downloadSource(input: {
   }
   const publicUrl = (await resolvePublicRemoteUrl(input.source.url)).url;
   if (isYouTubeUrl(publicUrl.href)) {
+    let providerFailure: PipelineError | undefined;
     if (input.env.RAPIDAPI_YOUTUBE_KEY) {
       try {
         const providerUrl = await requestRapidApiYouTubeDownload({
@@ -459,18 +460,50 @@ export async function downloadSource(input: {
           contentType: downloaded.contentType,
           suggestedFilename: "youtube-source.mp4",
         };
-      } catch {
+      } catch (error) {
         await unlink(destination).catch(() => undefined);
+        if (input.signal?.aborted) throw error;
+        providerFailure =
+          error instanceof PipelineError
+            ? error
+            : new PipelineError(
+                "RAPIDAPI_YOUTUBE_FAILED",
+                "YouTube download provider request failed",
+                true,
+                error,
+              );
+        console.warn(
+          JSON.stringify({
+            event: "rapidapi_youtube_failed",
+            code: providerFailure.code,
+            message: providerFailure.message,
+            retryable: providerFailure.retryable,
+          }),
+        );
         // The provider is optional. Quota, outages, or unsupported videos fall
         // back to the existing yt-dlp strategy.
       }
     }
-    await downloadYouTube({
-      url: publicUrl.href,
-      destination,
-      env: input.env,
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
+    try {
+      await downloadYouTube({
+        url: publicUrl.href,
+        destination,
+        env: input.env,
+        ...(input.signal ? { signal: input.signal } : {}),
+      });
+    } catch (error) {
+      // When both methods fail, report the primary provider failure. Otherwise
+      // users only see yt-dlp's bot-block message and the actionable provider
+      // error is lost.
+      if (
+        providerFailure &&
+        error instanceof PipelineError &&
+        error.code === "YTDLP_BOT_BLOCKED"
+      ) {
+        throw providerFailure;
+      }
+      throw error;
+    }
     return {
       path: destination,
       downloadedFromUrl: true,

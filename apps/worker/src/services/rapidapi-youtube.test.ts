@@ -29,7 +29,7 @@ describe("RapidAPI YouTube provider", () => {
     expect(result).toBe("https://leo3.savenow.to/api/v2/download/token");
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     const [startUrl, startOptions] = fetchImpl.mock.calls[0]!;
-    expect(String(startUrl)).toContain("format=720");
+    expect(String(startUrl)).toContain("format=360");
     expect(String(startUrl)).toContain("no_merge=false");
     expect(startOptions?.headers).toMatchObject({ "x-rapidapi-key": "secret" });
   });

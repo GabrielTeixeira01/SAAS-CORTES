@@ -69,7 +69,10 @@ export async function requestRapidApiYouTubeDownload(input: {
 }): Promise<string> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const query = new URLSearchParams({
-    format: "720",
+    // 360p is the format verified end-to-end in the provider playground.
+    // Higher qualities can use a different conversion path and are enabled
+    // only after separate production validation.
+    format: "360",
     add_info: "0",
     url: input.sourceUrl,
     allow_extended_duration: "false",
