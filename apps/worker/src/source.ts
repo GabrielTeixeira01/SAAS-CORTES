@@ -10,6 +10,7 @@ import { storage } from "@clipforge/storage";
 import { CommandExecutionError, runCommand } from "@clipforge/video";
 import type { WorkerEnv } from "./env.js";
 import { PipelineError } from "./errors.js";
+import { requestRapidApiYouTubeDownload } from "./services/rapidapi-youtube.js";
 
 export type SourceDescriptor =
   | { kind: "UPLOAD"; storageKey: string }
@@ -433,6 +434,37 @@ export async function downloadSource(input: {
   }
   const publicUrl = (await resolvePublicRemoteUrl(input.source.url)).url;
   if (isYouTubeUrl(publicUrl.href)) {
+    if (input.env.RAPIDAPI_YOUTUBE_KEY) {
+      try {
+        const providerUrl = await requestRapidApiYouTubeDownload({
+          sourceUrl: publicUrl.href,
+          apiKey: input.env.RAPIDAPI_YOUTUBE_KEY,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
+        const downloaded = await fetchToFile({
+          url: providerUrl,
+          destination,
+          maxBytes: input.env.MAX_UPLOAD_BYTES,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
+        if (downloaded.contentType !== "video/mp4") {
+          throw new PipelineError(
+            "RAPIDAPI_YOUTUBE_INVALID_MEDIA",
+            `YouTube download provider returned ${downloaded.contentType} instead of video/mp4`,
+          );
+        }
+        return {
+          path: destination,
+          downloadedFromUrl: true,
+          contentType: downloaded.contentType,
+          suggestedFilename: "youtube-source.mp4",
+        };
+      } catch {
+        await unlink(destination).catch(() => undefined);
+        // The provider is optional. Quota, outages, or unsupported videos fall
+        // back to the existing yt-dlp strategy.
+      }
+    }
     await downloadYouTube({
       url: publicUrl.href,
       destination,

@@ -558,8 +558,19 @@ export function Dashboard() {
 
   useEffect(() => {
     if (!project) return;
-    void refreshClips();
-  }, [refreshClips]);
+    let active = true;
+    void api.listClips(project.id, {
+      status: clipStatusFilter || undefined,
+    }).then((page) => {
+      if (!active) return;
+      setClips(page.items);
+      setClipsNextCursor(page.nextCursor);
+    }).catch((loadError) => {
+      if (!active) return;
+      setError(loadError instanceof Error ? loadError.message : "Não foi possível carregar os clipes.");
+    });
+    return () => { active = false; };
+  }, [api, clipStatusFilter, project]);
 
   const loadProjectsLibrary = useCallback(async () => {
     if (!auth.authenticated) return;

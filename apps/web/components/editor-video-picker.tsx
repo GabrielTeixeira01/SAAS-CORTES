@@ -73,6 +73,7 @@ function PickerPreview({ api, project, clip }: { api: ApiClient; project?: Proje
 export function EditorVideoPicker({ api, onClose }: { api: ApiClient; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoadedAt, setProjectsLoadedAt] = useState<number | null>(null);
   const [projectId, setProjectId] = useState("");
   const [clips, setClips] = useState<Clip[]>([]);
   const [selected, setSelected] = useState<Clip>();
@@ -96,6 +97,7 @@ export function EditorVideoPicker({ api, onClose }: { api: ApiClient; onClose():
           cursor = page.nextCursor ?? undefined;
         } while (cursor);
         setProjects(items);
+        setProjectsLoadedAt(Date.now());
       } catch { if (active) setError("Não foi possível carregar os projetos. Reabra o seletor para tentar novamente."); }
       finally { if (active) setLoading(false); }
     }
@@ -144,7 +146,7 @@ export function EditorVideoPicker({ api, onClose }: { api: ApiClient; onClose():
     {error ? <p role="alert">{error}</p> : null}
     {loading ? <p role="status">Carregando vídeos…</p> : !projects.length ? <p>Gere seu primeiro vídeo para usar o editor.</p> : projectId && !clips.length ? <p>Este projeto ainda não tem clipes.</p> : null}
     <div className={`picker-video-grid ${projectId ? "picker-clip-grid" : "picker-project-grid"}`}>{!projectId ? projects.map(project => {
-      const days = project.expiresAt ? Math.max(0, Math.ceil((Date.parse(project.expiresAt) - Date.now()) / 86400000)) : null;
+      const days = project.expiresAt && projectsLoadedAt !== null ? Math.max(0, Math.ceil((Date.parse(project.expiresAt) - projectsLoadedAt) / 86400000)) : null;
       return <button key={project.id} type="button" className="picker-video-card" disabled={loading} onClick={() => { setProjectId(project.id); setClips([]); setError(""); setLoading(true); }}>
         <PickerPreview api={api} project={project} />
         <span className="picker-card-actions"><Scissors size={15} /><Pencil size={15} /><span>Escolher clipe</span></span>

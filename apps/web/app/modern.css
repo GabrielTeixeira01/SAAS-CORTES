@@ -14022,3 +14022,162 @@ input[type="range"] {
 .home-demo-stage .generation-showcase-compact {
   padding: 0;
 }
+
+/* Mobile polish: keep the workspace usable on narrow touch screens.  These
+   rules intentionally live last because this stylesheet contains legacy
+   responsive variants from earlier interface iterations. */
+@media (max-width: 760px) {
+  .app-sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 80;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    width: 100%;
+    min-height: 64px;
+    height: 64px;
+    padding: 6px 12px;
+    gap: 10px;
+  }
+
+  .app-sidebar .sidebar-brand {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: 40px;
+  }
+
+  .app-sidebar .logo-mark.brand-logo-crop {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+
+  .app-sidebar .sidebar-brand-copy,
+  .app-sidebar > .side-nav:not(.side-bottom-nav),
+  .app-sidebar .opus-planbar {
+    display: none;
+  }
+
+  .app-sidebar .side-bottom {
+    grid-column: 3;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  .app-sidebar .side-bottom .account-control {
+    width: 40px;
+    height: 48px;
+  }
+
+  .app-main,
+  .app-main.landing-main {
+    min-height: calc(100dvh - 64px);
+    padding: 18px 12px 96px;
+  }
+
+  .mobile-app-nav {
+    position: fixed;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 10px;
+    z-index: 100;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 16px;
+    background: rgba(19, 20, 25, 0.94);
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  .mobile-app-nav button {
+    display: grid;
+    min-width: 0;
+    min-height: 52px;
+    padding: 4px 2px;
+    place-items: center;
+    gap: 2px;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    color: #a6a8b0;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .mobile-app-nav button svg { width: 19px; height: 19px; }
+  .mobile-app-nav button.active { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  .mobile-app-nav .mobile-credit-button { color: #f0d77a; }
+  .mobile-app-nav .mobile-account-control { display: none; }
+
+  .projects-header,
+  .projects-toolbar,
+  .topline,
+  .actions,
+  .composer-processing-actions,
+  .generation-options-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .projects-header { gap: 16px; }
+  .projects-toolbar { width: 100%; }
+  .projects-toolbar .search-input,
+  .projects-toolbar .button,
+  .actions .button,
+  .composer-processing-actions .button,
+  .generation-options-actions .button { width: 100%; }
+
+  .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-box { min-height: 88px; padding: 13px 10px 12px 45px; }
+  .stat-icon { top: 13px; left: 10px; }
+  .stat-box-value { font-size: 16px; }
+
+  .upload-card,
+  .processing-card,
+  .failed-card,
+  .projects-section,
+  .clips-section { border-radius: 15px; }
+
+  .source-options,
+  .generation-aspect-grid,
+  .generation-caption-language-options,
+  .generation-caption-position,
+  .generation-caption-size-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  .generation-options-backdrop,
+  .billing-backdrop { align-items: end; }
+
+  .generation-options-dialog,
+  .billing-dialog {
+    width: 100%;
+    max-height: min(90dvh, 820px);
+    margin: 0;
+    padding: 20px 14px calc(20px + env(safe-area-inset-bottom));
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .generation-aspect-grid button { min-height: 124px; }
+  .credit-estimate { grid-template-columns: 1fr; gap: 10px; }
+
+  .saved-video-actions,
+  .opus-clip-actions { min-height: 48px; }
+}
+
+@media (max-width: 380px) {
+  .mobile-app-nav { right: 6px; left: 6px; gap: 1px; padding: 5px; }
+  .mobile-app-nav button { min-height: 48px; font-size: 8px; }
+  .mobile-app-nav button svg { width: 17px; height: 17px; }
+  .app-main,
+  .app-main.landing-main { padding-inline: 9px; }
+  .upload-card,
+  .projects-section,
+  .clips-section { padding: 14px; }
+}

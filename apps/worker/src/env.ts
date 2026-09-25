@@ -76,6 +76,8 @@ const workerEnvSchema = z
     YTDLP_POT_PROVIDER_URL: z.string().url().optional(),
     // Local bgutil server directory for the lower-overhead single-service setup.
     YTDLP_POT_PROVIDER_HOME: optionalNonemptyString,
+    // Optional server-side YouTube download provider. Never expose this key in the web app.
+    RAPIDAPI_YOUTUBE_KEY: optionalNonemptyString,
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
     WORKER_COST_PER_HOUR_CENTS: z.coerce.number().nonnegative().default(0),
     RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),
