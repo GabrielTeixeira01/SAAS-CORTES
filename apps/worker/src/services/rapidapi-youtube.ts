@@ -8,9 +8,9 @@ const startSchema = z.object({
 
 const progressSchema = z.object({
   success: z.union([z.boolean(), z.number()]).optional(),
-  progress: z.number().optional(),
-  download_url: z.string().url().nullable().optional(),
-  text: z.string().optional(),
+  // Pending responses may have an empty URL. Informational progress/text
+  // fields are deliberately ignored: they do not determine readiness.
+  download_url: z.union([z.string().url(), z.literal("")]).nullish(),
 });
 
 const API_HOST = "youtube-info-download-api.p.rapidapi.com";
@@ -123,8 +123,8 @@ export async function requestRapidApiYouTubeDownload(input: {
     if (!parsed.success) {
       throw new PipelineError(
         "RAPIDAPI_YOUTUBE_INVALID_RESPONSE",
-        "YouTube download provider returned invalid progress data",
-        true,
+        `YouTube download provider returned invalid progress data (${parsed.error.issues.map((issue) => issue.path.join(".") || "response").join(", ")})`,
+        false,
       );
     }
     if (parsed.data.download_url) {
