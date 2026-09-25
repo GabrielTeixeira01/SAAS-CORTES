@@ -3,9 +3,10 @@ import type { ViralMoment } from "@clipforge/video";
 const defaultClipCount = 6;
 
 export function resolveTargetClipCount(requestedClipCount: number, durationSeconds: number): number {
-  // The public UI requests six by default. Other counts remain explicit overrides.
+  // The public UI requests six by default. Longer source videos receive more
+  // independent opportunities while explicit counts remain user overrides.
   const target = requestedClipCount === defaultClipCount
-    ? durationSeconds >= 40 * 60 ? 8 : durationSeconds >= 20 * 60 ? 7 : defaultClipCount
+    ? durationSeconds >= 40 * 60 ? 10 : durationSeconds >= 20 * 60 ? 9 : 8
     : requestedClipCount;
   return Math.min(target, Math.floor(durationSeconds / 30));
 }

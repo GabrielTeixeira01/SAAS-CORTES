@@ -4,12 +4,12 @@ import { keepStrongAutomaticExtras, resolveTargetClipCount } from "./clip-count.
 
 describe("duration-aware clip count", () => {
   it.each([
-    [5 * 60, 6],
-    [20 * 60 - 1, 6],
-    [20 * 60, 7],
-    [40 * 60 - 1, 7],
-    [40 * 60, 8],
-    [2 * 60 * 60, 8],
+    [5 * 60, 8],
+    [20 * 60 - 1, 8],
+    [20 * 60, 9],
+    [40 * 60 - 1, 9],
+    [40 * 60, 10],
+    [2 * 60 * 60, 10],
   ])("chooses the appropriate count for %i seconds", (duration, expected) => {
     expect(resolveTargetClipCount(6, duration)).toBe(expected);
   });
