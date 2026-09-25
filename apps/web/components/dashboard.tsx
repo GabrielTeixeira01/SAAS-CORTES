@@ -293,7 +293,6 @@ export function Dashboard() {
   const [clipStatusFilter, setClipStatusFilter] = useState("");
   const [editingClipId, setEditingClipId] = useState<string>();
   const [editorPickerOpen, setEditorPickerOpen] = useState(false);
-  const [sourceUrl, setSourceUrl] = useState<string>();
   const [durationMs, setDurationMs] = useState(0);
   const [inputDurationMs, setInputDurationMs] = useState(0);
   const [durationLookupStatus, setDurationLookupStatus] =
@@ -857,14 +856,6 @@ export function Dashboard() {
               : "Os clipes estão prontos, mas não foi possível carregá-los.",
           );
       });
-    void api
-      .getSourceUrl(video.id)
-      .then((url) => {
-        if (active) setSourceUrl(url);
-      })
-      .catch(() => {
-        if (active) setSourceUrl(undefined);
-      });
     return () => {
       active = false;
     };
@@ -1176,14 +1167,6 @@ export function Dashboard() {
       setClipsNextCursor(clipsPage.nextCursor);
       setEditingClipId(undefined);
       const latestJob = projectJobs[0];
-      if (loadedVideo && latestJob && isJobComplete(latestJob.status)) {
-        const url = await api
-          .getSourceUrl(loadedVideo.id)
-          .catch(() => undefined);
-        setSourceUrl(url);
-      } else {
-        setSourceUrl(undefined);
-      }
       setJob(
         latestJob ?? {
           id: "saved",
@@ -1380,7 +1363,6 @@ export function Dashboard() {
     setJob(undefined);
     setClips([]);
     setEditingClipId(undefined);
-    setSourceUrl(undefined);
     setDurationMs(0);
     setInputDurationMs(0);
     setDurationLookupStatus("idle");
@@ -2581,10 +2563,12 @@ export function Dashboard() {
             ) : null}
             <VideoTimeline
               key={video?.id}
-              sourceUrl={sourceUrl}
               clips={clips}
-              durationMs={video?.durationMs ?? durationMs}
-              onDuration={setDurationMs}
+              thumbnailUrl={
+                restoredVideoPreview?.kind === "image"
+                  ? restoredVideoPreview.source
+                  : undefined
+              }
               getClipPreviewUrl={(clipId) => api.getClipPreviewUrl(clipId)}
             />
 
