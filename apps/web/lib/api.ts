@@ -246,10 +246,6 @@ function normalizeJob(job: ApiJob): ProcessingJob {
       ? "O YouTube bloqueou os downloads feitos pelo servidor. Tentar outro link não deve resolver; entre em contato com o suporte."
       : errorCode === "YTDLP_DOWNLOAD_FAILED"
       ? "O servidor não conseguiu baixar este vídeo do YouTube. Consulte o suporte com o horário da tentativa para identificar a causa."
-      : errorCode?.startsWith("RAPIDAPI_YOUTUBE_")
-      ? rawErrorMessage === "YouTube download provider returned HTTP 429"
-        ? "A cota diária do serviço de download terminou. Tente novamente amanhã ou altere o plano da API."
-        : "O serviço alternativo de download não conseguiu preparar este vídeo. Consulte o suporte com o horário da tentativa."
       : rawErrorMessage;
   return {
     id: job.id,

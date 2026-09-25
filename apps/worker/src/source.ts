@@ -10,7 +10,6 @@ import { storage } from "@clipforge/storage";
 import { CommandExecutionError, runCommand } from "@clipforge/video";
 import type { WorkerEnv } from "./env.js";
 import { PipelineError } from "./errors.js";
-import { requestRapidApiYouTubeDownload } from "./services/rapidapi-youtube.js";
 
 export type SourceDescriptor =
   | { kind: "UPLOAD"; storageKey: string }
@@ -437,58 +436,6 @@ export async function downloadSource(input: {
   }
   const publicUrl = (await resolvePublicRemoteUrl(input.source.url)).url;
   if (isYouTubeUrl(publicUrl.href)) {
-    if (input.env.RAPIDAPI_YOUTUBE_KEY) {
-      try {
-        const providerUrl = await requestRapidApiYouTubeDownload({
-          sourceUrl: publicUrl.href,
-          apiKey: input.env.RAPIDAPI_YOUTUBE_KEY,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
-        const downloaded = await fetchToFile({
-          url: providerUrl,
-          destination,
-          maxBytes: input.env.MAX_UPLOAD_BYTES,
-          absoluteTimeoutMs: 15 * 60_000,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
-        if (downloaded.contentType !== "video/mp4") {
-          throw new PipelineError(
-            "RAPIDAPI_YOUTUBE_INVALID_MEDIA",
-            `YouTube download provider returned ${downloaded.contentType} instead of video/mp4`,
-          );
-        }
-        return {
-          path: destination,
-          downloadedFromUrl: true,
-          contentType: downloaded.contentType,
-          suggestedFilename: "youtube-source.mp4",
-        };
-      } catch (error) {
-        await unlink(destination).catch(() => undefined);
-        if (input.signal?.aborted) throw error;
-        const providerFailure =
-          error instanceof PipelineError
-            ? error
-            : new PipelineError(
-                "RAPIDAPI_YOUTUBE_FAILED",
-                "YouTube download provider request failed",
-                true,
-                error,
-              );
-        console.warn(
-          JSON.stringify({
-            event: "rapidapi_youtube_failed",
-            code: providerFailure.code,
-            message: providerFailure.message,
-            retryable: providerFailure.retryable,
-          }),
-        );
-        // When the provider is configured it is authoritative. Falling back to
-        // yt-dlp here previously caused several eight-hour attempts and made a
-        // failed import look as if it were downloading forever.
-        throw providerFailure;
-      }
-    }
     await downloadYouTube({
       url: publicUrl.href,
       destination,
