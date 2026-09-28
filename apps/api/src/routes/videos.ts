@@ -47,6 +47,8 @@ import {
 import {
   inspectRemoteVideo,
   MetadataInspectionBusyError,
+  YouTubeApiError,
+  YouTubeVideoUnavailableError,
 } from "../lib/video-metadata.js";
 
 const videoInProjectParamsSchema = projectParamsSchema.merge(videoParamsSchema);
@@ -110,6 +112,9 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       const metadata = await inspectRemoteVideo(input.url, {
         executable: env.YTDLP_PATH,
+        ...(env.YOUTUBE_API_KEY
+          ? { youtubeApiKey: env.YOUTUBE_API_KEY }
+          : {}),
         timeoutMs: env.YTDLP_METADATA_TIMEOUT_MS,
         maxConcurrency: env.YTDLP_METADATA_MAX_CONCURRENCY,
       });
@@ -128,6 +133,17 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
           "RATE_LIMITED",
           "Video metadata inspection is busy. Please retry shortly.",
           429,
+        );
+      }
+      if (error instanceof YouTubeVideoUnavailableError) {
+        throw new AppError("VALIDATION_ERROR", error.message, 422);
+      }
+      if (error instanceof YouTubeApiError) {
+        request.log.warn({ err: error }, "YouTube Data API request failed");
+        throw new AppError(
+          "INTERNAL_ERROR",
+          "Não foi possível consultar o YouTube agora. Tente novamente em instantes.",
+          503,
         );
       }
       request.log.info(
@@ -512,6 +528,42 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       const url = await resolvePublicRemoteVideoUrl(
         (canonicalYouTubeUrl ?? new URL(input.url)).href,
       );
+      const env = getEnv();
+      if (env.YOUTUBE_API_KEY) {
+        let metadata;
+        try {
+          metadata = await inspectRemoteVideo(url.href, {
+            youtubeApiKey: env.YOUTUBE_API_KEY,
+            timeoutMs: env.YTDLP_METADATA_TIMEOUT_MS,
+            maxConcurrency: env.YTDLP_METADATA_MAX_CONCURRENCY,
+          });
+        } catch (error) {
+          if (error instanceof YouTubeVideoUnavailableError) {
+            throw new AppError("VALIDATION_ERROR", error.message, 422);
+          }
+          if (error instanceof MetadataInspectionBusyError) {
+            throw new AppError(
+              "RATE_LIMITED",
+              "A validação do vídeo está ocupada. Tente novamente.",
+              429,
+            );
+          }
+          request.log.warn({ err: error }, "YouTube URL validation failed");
+          throw new AppError(
+            "INTERNAL_ERROR",
+            "Não foi possível validar esse vídeo no YouTube agora.",
+            503,
+          );
+        }
+        if (metadata.durationSeconds > env.MAX_SOURCE_DURATION_SECONDS) {
+          throw new AppError(
+            "USAGE_LIMIT_EXCEEDED",
+            `O vídeo deve ter no máximo ${Math.floor(env.MAX_SOURCE_DURATION_SECONDS / 60)} minutos.`,
+            422,
+          );
+        }
+        if (!input.title && metadata.title) input.title = metadata.title;
+      }
       await findOwnedProject(user.id, projectId);
       await assertBackgroundMusicAvailable({
         music: input.backgroundMusic,

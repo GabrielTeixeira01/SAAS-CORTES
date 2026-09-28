@@ -38,6 +38,7 @@ export const envSchema = z
       .default(24 * 7),
     GOOGLE_CLIENT_ID: optionalNonEmpty,
     GOOGLE_CLIENT_SECRET: optionalNonEmpty,
+    YOUTUBE_API_KEY: optionalNonEmpty,
     EMAIL_PROVIDER: z.enum(["resend", "gmail"]).default("resend"),
     RESEND_API_KEY: optionalNonEmpty,
     GMAIL_USER: optionalNonEmpty,

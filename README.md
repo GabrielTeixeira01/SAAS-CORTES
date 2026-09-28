@@ -79,6 +79,12 @@ O botão **Continuar com Google** já usa o OAuth próprio da aplicação. Para 
 
 É essa configuração de Branding do Google que faz a logo e o nome do ClipForge aparecerem na tela de consentimento do Google. A tela inicial de login do próprio produto já mostra a marca ClipForge AI.
 
+### Metadados do YouTube
+
+Para validar links e obter título, thumbnail e duração pela API oficial, habilite a **YouTube Data API v3** no Google Cloud, crie uma chave de API com a API restrita a esse serviço e configure `YOUTUBE_API_KEY` somente no serviço da API. Não use o prefixo `NEXT_PUBLIC_`: a chave nunca deve ser enviada ao navegador.
+
+Essa integração usa `videos.list` apenas para metadados e disponibilidade. A API oficial não fornece o arquivo do vídeo nem elimina bloqueios aplicados ao download pela plataforma de origem.
+
 Para o pipeline real, preencha `OLLAMA_API_KEY` e instale as dependências de `apps/worker/requirements.txt`. O MinIO local usa o console em `http://localhost:9001` e as credenciais do `.env.example`. O modelo faster-whisper é baixado na primeira transcrição e mantido no cache local.
 
 ## Qualidade
