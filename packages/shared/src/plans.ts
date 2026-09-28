@@ -6,15 +6,15 @@ export const PLAN_CATALOG = {
     monthlyCredits: 54,
   },
   STARTER: {
-    name: "Iniciante",
-    monthlyPrice: 59,
-    annualPrice: 566.4,
+    name: "Lite",
+    monthlyPrice: 39.9,
+    annualPrice: 383.04,
     monthlyCredits: 120,
   },
   PRO: {
-    name: "Pró",
-    monthlyPrice: 119,
-    annualPrice: 1_142.4,
+    name: "Creator",
+    monthlyPrice: 69.9,
+    annualPrice: 671.04,
     monthlyCredits: 360,
   },
 } as const;

@@ -40,13 +40,13 @@ const planPresentation = {
     features: ["Concessão única no cadastro", "Sem renovação automática"],
   },
   STARTER: {
-    name: "Iniciante",
+    name: "Lite",
     description: "Para quem publica conteúdo toda semana.",
     icon: Rocket,
     features: ["Créditos renovados todo mês", "Edição e nova renderização"],
   },
   PRO: {
-    name: "Pró",
+    name: "Creator",
     description: "Para operações com maior volume.",
     icon: Crown,
     features: ["Créditos renovados todo mês", "Prioridade para grandes produções"],
