@@ -97,7 +97,9 @@ export async function obtainYouTubeVideoFromApify(input: {
     path: actorPath(input.actorId),
     method: "POST",
     body: {
-      videos: [input.sourceUrl],
+      // The Streamers Actor schema expects an array of URL objects, not raw
+      // strings. Sending a string makes Apify reject the run with HTTP 400.
+      videos: [{ url: input.sourceUrl }],
       storeInKVStore: true,
       preferredQuality: input.preferredQuality,
       preferredFormat: "mp4",

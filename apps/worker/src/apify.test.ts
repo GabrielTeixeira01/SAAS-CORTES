@@ -30,6 +30,13 @@ describe("Apify YouTube source", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("acts/streamers~youtube-video-downloader/runs");
+    const firstRequest = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(firstRequest.body))).toMatchObject({
+      videos: [{ url: "https://www.youtube.com/watch?v=test" }],
+      storeInKVStore: true,
+      preferredQuality: "480p",
+      preferredFormat: "mp4",
+    });
     expect(url).toContain("token=test-token");
   });
 
