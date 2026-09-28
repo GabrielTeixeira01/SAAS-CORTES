@@ -260,6 +260,12 @@ function normalizeJob(job: ApiJob): ProcessingJob {
       ? "O YouTube exigiu uma verificação ou limitou esta tentativa de download. Você pode enviar o arquivo diretamente para processá-lo."
       : errorCode === "YTDLP_DOWNLOAD_FAILED"
       ? "O servidor não conseguiu baixar este vídeo do YouTube. Consulte o suporte com o horário da tentativa para identificar a causa."
+      : errorCode === "APIFY_TIMEOUT"
+      ? "O serviço de download demorou mais que o limite para preparar este vídeo. Tente novamente mais tarde ou envie o arquivo diretamente."
+      : errorCode === "APIFY_DOWNLOAD_FAILED"
+      ? "O serviço alternativo de download não conseguiu preparar este vídeo. Consulte o suporte com o horário da tentativa."
+      : errorCode === "APIFY_REQUEST_FAILED"
+      ? "O serviço de download está temporariamente indisponível. Tente novamente em alguns minutos."
       : rawErrorMessage;
   return {
     id: job.id,

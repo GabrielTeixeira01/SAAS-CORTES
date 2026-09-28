@@ -76,6 +76,17 @@ const workerEnvSchema = z
     YTDLP_POT_PROVIDER_URL: z.string().url().optional(),
     // Local bgutil server directory for the lower-overhead single-service setup.
     YTDLP_POT_PROVIDER_HOME: optionalNonemptyString,
+    // Apify replaces direct yt-dlp extraction for YouTube URLs when present.
+    // Keep this token only in the worker service, never in the web or API service.
+    APIFY_API_TOKEN: optionalNonemptyString,
+    APIFY_YOUTUBE_ACTOR_ID: z
+      .string()
+      .trim()
+      .min(1)
+      .default("streamers/youtube-video-downloader"),
+    APIFY_YOUTUBE_QUALITY: z.enum(["144p", "240p", "360p", "480p", "720p", "1080p"]).default("480p"),
+    APIFY_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().min(60_000).max(3_600_000).default(30 * 60_000),
+    APIFY_POLL_INTERVAL_MS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
     WORKER_COST_PER_HOUR_CENTS: z.coerce.number().nonnegative().default(0),
     RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(2),
