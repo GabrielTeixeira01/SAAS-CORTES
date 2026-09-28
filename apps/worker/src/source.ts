@@ -8,7 +8,6 @@ import path from "node:path";
 import ipaddr from "ipaddr.js";
 import { storage } from "@clipforge/storage";
 import { CommandExecutionError, runCommand } from "@clipforge/video";
-import { obtainYouTubeVideoFromApify } from "./apify.js";
 import type { WorkerEnv } from "./env.js";
 import { PipelineError } from "./errors.js";
 
@@ -437,30 +436,6 @@ export async function downloadSource(input: {
   }
   const publicUrl = (await resolvePublicRemoteUrl(input.source.url)).url;
   if (isYouTubeUrl(publicUrl.href)) {
-    if (input.env.APIFY_API_TOKEN) {
-      const downloadUrl = await obtainYouTubeVideoFromApify({
-        token: input.env.APIFY_API_TOKEN,
-        actorId: input.env.APIFY_YOUTUBE_ACTOR_ID,
-        sourceUrl: publicUrl.href,
-        preferredQuality: input.env.APIFY_YOUTUBE_QUALITY,
-        timeoutMs: input.env.APIFY_DOWNLOAD_TIMEOUT_MS,
-        pollIntervalMs: input.env.APIFY_POLL_INTERVAL_MS,
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
-      const downloaded = await fetchToFile({
-        url: downloadUrl,
-        destination,
-        maxBytes: input.env.MAX_UPLOAD_BYTES,
-        ...(input.signal ? { signal: input.signal } : {}),
-        absoluteTimeoutMs: input.env.APIFY_DOWNLOAD_TIMEOUT_MS,
-      });
-      return {
-        path: destination,
-        downloadedFromUrl: true,
-        contentType: downloaded.contentType,
-        suggestedFilename: "youtube-source.mp4",
-      };
-    }
     await downloadYouTube({
       url: publicUrl.href,
       destination,
