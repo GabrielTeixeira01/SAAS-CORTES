@@ -79,7 +79,6 @@ const acceptedTypes = [
   "video/webm",
   "video/x-matroska",
 ];
-const maxBytes = 5 * 1024 * 1024 * 1024;
 const activeSessionKey = "clipforge.active-processing-session.v1";
 
 type ActiveSession = { projectId: string; videoId: string; jobId: string };
@@ -259,6 +258,7 @@ export function Dashboard() {
   const [mode, setMode] = useState<InputMode>("url");
   const [sourceUrlInput, setSourceUrlInput] = useState("");
   const [file, setFile] = useState<File>();
+  const [uploadLimits, setUploadLimits] = useState<{ maxBytes: number; maxDurationSeconds: number }>();
   const [filePreviewUrl, setFilePreviewUrl] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [generationOptionsOpen, setGenerationOptionsOpen] = useState(false);
@@ -860,6 +860,15 @@ export function Dashboard() {
     };
   }, [api, jobStatus, project, video]);
 
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    let active = true;
+    void api.getUploadLimits().then((limits) => {
+      if (active) setUploadLimits(limits);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [api, auth.authenticated]);
+
   function validateFile(nextFile?: File) {
     setError(undefined);
     if (!nextFile) return;
@@ -870,8 +879,8 @@ export function Dashboard() {
       setError("Use um vídeo MP4, MOV, MKV ou WebM.");
       return;
     }
-    if (nextFile.size > maxBytes) {
-      setError("O arquivo excede o limite de 5 GB deste MVP.");
+    if (uploadLimits && nextFile.size > uploadLimits.maxBytes) {
+      setError(`O arquivo excede o limite de ${formatBytes(uploadLimits.maxBytes)} do servidor.`);
       return;
     }
     setFile(nextFile);
@@ -2329,7 +2338,7 @@ export function Dashboard() {
                           </span>
                           <strong>Arraste seu vídeo para cá</strong>
                           <span>ou clique para escolher do computador</span>
-                          <small>MP4, MOV, MKV ou WebM · até 5 GB</small>
+                          <small>MP4, MOV, MKV ou WebM{uploadLimits ? ` · até ${formatBytes(uploadLimits.maxBytes)} · ${Math.floor(uploadLimits.maxDurationSeconds / 60)} minutos` : ""}</small>
                         </>
                       )}
                     </div>
@@ -2471,7 +2480,7 @@ export function Dashboard() {
                     <div className="workflow-card-copy">
                       <h3>Envie seu vídeo</h3>
                       <p>
-                        Use MP4, MOV, MKV ou WebM de até 5 GB, ou cole um link
+                        Use MP4, MOV, MKV ou WebM dentro dos limites indicados, ou cole um link
                         do YouTube, Google Drive ou Vimeo.
                       </p>
                     </div>

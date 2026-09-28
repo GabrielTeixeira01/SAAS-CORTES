@@ -97,6 +97,11 @@ async function markQueueFailure(input: {
 }
 
 export const videoRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.get("/videos/upload-limits", async (request) => {
+    requireCurrentUser(request);
+    const env = getEnv();
+    return { maxBytes: env.MAX_UPLOAD_BYTES, maxDurationSeconds: env.MAX_SOURCE_DURATION_SECONDS };
+  });
   fastify.post("/videos/url-metadata", async (request) => {
     const env = getEnv();
     requireVerifiedUser(request);
@@ -153,7 +158,7 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
       if (input.sizeBytes > env.MAX_UPLOAD_BYTES) {
         throw new AppError(
           "VALIDATION_ERROR",
-          `Video exceeds the ${env.MAX_UPLOAD_BYTES} byte upload limit`,
+          `O arquivo excede o limite de ${(env.MAX_UPLOAD_BYTES / 1024 ** 3).toFixed(1)} GB configurado no servidor.`,
           413,
         );
       }
@@ -226,6 +231,30 @@ export const videoRoutes: FastifyPluginAsync = async (fastify) => {
           expiresAt: upload.expiresAt,
         },
       });
+    },
+  );
+
+  fastify.post(
+    "/projects/:projectId/videos/:videoId/multipart-part-url",
+    async (request) => {
+      const user = requireVerifiedUser(request);
+      const { projectId, videoId } = parseWith(videoInProjectParamsSchema, request.params);
+      const input = parseWith(z.object({
+        uploadId: z.string().min(1).max(1_000),
+        partNumber: z.number().int().positive().max(10_000),
+      }), request.body);
+      const video = await findOwnedVideo(user.id, videoId);
+      if (video.projectId !== projectId || video.sourceType !== VideoSourceType.UPLOAD ||
+          video.status !== VideoStatus.UPLOADING || !video.sourceStorageKey ||
+          input.partNumber > Math.ceil(Number(video.sourceSizeBytes ?? 0) / multipartPartSizeBytes)) {
+        throw new AppError("INVALID_VIDEO_STATE", "Este upload não pode ser retomado.", 409);
+      }
+      return { url: await storage.createPresignedUploadPart({
+        key: video.sourceStorageKey,
+        uploadId: input.uploadId,
+        partNumber: input.partNumber,
+        expiresInSeconds: getEnv().UPLOAD_URL_TTL_SECONDS,
+      }) };
     },
   );
 

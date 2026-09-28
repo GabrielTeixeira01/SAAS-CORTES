@@ -159,12 +159,17 @@ async function uploadPartWithXhr(input: {
   url: string;
   body: Blob;
   signal?: AbortSignal;
+  onProgress?: (bytes: number) => void;
 }): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     if (input.signal?.aborted) return reject(abortedUploadError());
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     xhr.open("PUT", input.url);
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.addEventListener("loadend", () => input.signal?.removeEventListener("abort", abort));
+    xhr.upload.addEventListener("progress", (event) => input.onProgress?.(event.loaded));
+    xhr.addEventListener("timeout", () => reject(new Error("O envio desta parte demorou demais. Tentando novamente.")));
     xhr.addEventListener("load", () => {
       input.signal?.removeEventListener("abort", abort);
       if (xhr.status < 200 || xhr.status >= 300) {
@@ -189,15 +194,20 @@ async function retryUploadPart(input: {
   url: string;
   body: Blob;
   signal?: AbortSignal;
+  onProgress?: (bytes: number) => void;
+  refreshUrl?: () => Promise<string>;
 }): Promise<string> {
   let lastError: unknown;
+  let url = input.url;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await uploadPartWithXhr(input);
+      if (attempt > 0 && input.refreshUrl) url = await input.refreshUrl();
+      input.onProgress?.(0);
+      return await uploadPartWithXhr({ ...input, url });
     } catch (error) {
       if (input.signal?.aborted) throw error;
       lastError = error;
-      await new Promise((resolve) => window.setTimeout(resolve, 500 * 2 ** attempt));
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 500 * 2 ** attempt));
     }
   }
   throw lastError;
@@ -242,8 +252,12 @@ function normalizeJob(job: ApiJob): ProcessingJob {
   const friendlyErrorMessage =
     errorCode === "AI_PROVIDERS_FAILED" || errorCode === "AI_PROVIDER_COOLDOWN"
       ? "A análise por IA está temporariamente indisponível. Tente novamente mais tarde ou entre em contato com o suporte."
+      : errorCode === "SOURCE_TOO_LONG"
+      ? "A duração do vídeo excede o limite configurado para processamento. Envie um trecho menor."
+      : errorCode === "SOURCE_TOO_LARGE"
+      ? "O arquivo excede o limite de tamanho configurado no servidor. Envie uma versão menor."
       : errorCode === "YTDLP_BOT_BLOCKED"
-      ? "O YouTube bloqueou os downloads feitos pelo servidor. Tentar outro link não deve resolver; entre em contato com o suporte."
+      ? "O YouTube exigiu uma verificação ou limitou esta tentativa de download. Você pode enviar o arquivo diretamente para processá-lo."
       : errorCode === "YTDLP_DOWNLOAD_FAILED"
       ? "O servidor não conseguiu baixar este vídeo do YouTube. Consulte o suporte com o horário da tentativa para identificar a causa."
       : rawErrorMessage;
@@ -443,7 +457,7 @@ export class ApiClient {
       body: JSON.stringify({
         filename: file.name,
         sizeBytes: file.size,
-        mimeType: file.type || "video/mp4",
+        mimeType: ({ mp4: "video/mp4", mov: "video/quicktime", mkv: "video/x-matroska", webm: "video/webm" } as Record<string, string>)[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? file.type ?? "video/mp4",
       }),
       signal,
     });
@@ -478,7 +492,12 @@ export class ApiClient {
   ) {
     if (ticket.multipart) {
       const completed: Array<{ partNumber: number; etag: string }> = [];
-      let completedBytes = 0;
+      const partProgress = new Map<number, number>();
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) controller.abort();
       let nextIndex = 0;
       const workers = Array.from({ length: Math.min(3, ticket.multipart.parts.length) }, async () => {
         while (nextIndex < ticket.multipart!.parts.length) {
@@ -486,13 +505,34 @@ export class ApiClient {
           if (!part) return;
           const start = (part.partNumber - 1) * ticket.multipart!.partSize;
           const body = file.slice(start, Math.min(file.size, start + ticket.multipart!.partSize));
-          const etag = await retryUploadPart({ url: part.url, body, signal });
+          const refreshUrl = async () => {
+            const response = await this.request<{ url: string }>(
+              `/v1/projects/${ticket.video.projectId}/videos/${ticket.video.id}/multipart-part-url`,
+              { method: "POST", body: JSON.stringify({ uploadId: ticket.multipart!.uploadId, partNumber: part.partNumber }), signal: controller.signal },
+            );
+            return response.url;
+          };
+          const url = Date.now() - startedAt > 60_000 ? await refreshUrl() : part.url;
+          const etag = await retryUploadPart({ url, body, signal: controller.signal, refreshUrl,
+            onProgress: (bytes) => {
+              partProgress.set(part.partNumber, Math.min(bytes, body.size));
+              const uploaded = Array.from(partProgress.values()).reduce((sum, value) => sum + value, 0);
+              onProgress(Math.min(99, Math.round(uploaded / file.size * 100)));
+            },
+          });
           completed.push({ partNumber: part.partNumber, etag });
-          completedBytes += body.size;
-          onProgress(Math.round((completedBytes / file.size) * 100));
+          partProgress.set(part.partNumber, body.size);
         }
       });
-      await Promise.all(workers);
+      try {
+        await Promise.all(workers);
+      } catch (error) {
+        controller.abort();
+        await Promise.allSettled(workers);
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", abort);
+      }
       completed.sort((a, b) => a.partNumber - b.partNumber);
       await this.request(
         `/v1/projects/${ticket.video.projectId}/videos/${ticket.video.id}/multipart-complete`,
@@ -519,6 +559,10 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ url }),
     });
+  }
+
+  async getUploadLimits(): Promise<{ maxBytes: number; maxDurationSeconds: number }> {
+    return this.request("/v1/videos/upload-limits");
   }
 
   async createMusicUpload(
