@@ -7,9 +7,12 @@ import { isIP, type LookupFunction } from "node:net";
 import path from "node:path";
 import ipaddr from "ipaddr.js";
 import { storage } from "@clipforge/storage";
-import { CommandExecutionError, runCommand } from "@clipforge/video";
+import { pino } from "pino";
 import type { WorkerEnv } from "./env.js";
 import { PipelineError } from "./errors.js";
+import { classifyYouTubeFailure, runYouTubeAttempts, youtubeAttempts } from "./youtube-policy.js";
+
+const downloadLogger = pino({ name: "youtube-import" });
 
 export type SourceDescriptor =
   | { kind: "UPLOAD"; storageKey: string }
@@ -246,6 +249,7 @@ async function downloadYouTube(input: {
   destination: string;
   env: WorkerEnv;
   signal?: AbortSignal;
+  jobId?: string;
 }): Promise<void> {
   let cookiesPath: string | undefined;
   if (input.env.YTDLP_COOKIES_BASE64) {
@@ -267,141 +271,37 @@ async function downloadYouTube(input: {
     }
   }
   try {
-    const commonArgs = [
-      "--no-playlist",
-      "--no-progress",
-      "--force-overwrites",
-      // Space out extractor requests so a new outbound IP is less likely to
-      // hit YouTube's rate limit immediately.
-      "--sleep-requests",
-      "2",
-      // YouTube now requires an external JavaScript runtime for challenge
-      // solving. Node is already a runtime dependency of the worker.
-      "--js-runtimes",
-      "node",
-      "--impersonate",
-      "chrome",
-      "--match-filter",
-      `duration <= ${input.env.MAX_SOURCE_DURATION_SECONDS}`,
-      "--max-filesize",
-      String(input.env.MAX_UPLOAD_BYTES),
-      "--format",
-      "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
-      "--merge-output-format",
-      "mp4",
-      "--output",
-      input.destination,
-      "--",
-      input.url,
-    ];
-    const authenticatedArgs = [
-      ...(cookiesPath ? ["--cookies", cookiesPath] : []),
-      ...commonArgs,
-    ];
-
-    // The default client is the broadest option. For logged-out Railway IPs,
-    // YouTube occasionally rejects it as automated traffic. yt-dlp documents
-    // web_embedded as a public fallback for embeddable videos, so try it
-    // automatically before asking the user for authentication.
-    const attempts: string[][] = [];
-    const potProviderExtractorArg = input.env.YTDLP_POT_PROVIDER_URL
-      ? `youtubepot-bgutilhttp:base_url=${input.env.YTDLP_POT_PROVIDER_URL}`
-      : input.env.YTDLP_POT_PROVIDER_HOME
-        ? `youtubepot-bgutilscript:server_home=${input.env.YTDLP_POT_PROVIDER_HOME}`
-        : undefined;
-    // Try public clients first. They do not depend on account cookies and can
-    // still work when YouTube has challenged the default client on a hosting
-    // provider IP. web_embedded is limited to embeddable videos; android_vr is
-    // a useful token-free fallback for most other public videos.
-    attempts.push([
-      "--extractor-args",
-      "youtube:player_client=web_embedded",
-      ...commonArgs,
-    ]);
-    attempts.push([
-      "--extractor-args",
-      "youtube:player_client=android_vr",
-      ...commonArgs,
-    ]);
-    if (potProviderExtractorArg) {
-      // Prefer a logged-out session. Account cookies rotate frequently and a
-      // stale account session can cause YouTube to reject the request before
-      // the PO-token provider is consulted.
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=mweb;fetch_pot=always",
-        ...commonArgs,
-      ]);
-      attempts.push([
-        "--extractor-args",
-        potProviderExtractorArg,
-        "--extractor-args",
-        "youtube:player_client=default,web_embedded;fetch_pot=always",
-        ...commonArgs,
-      ]);
-    }
-    if (cookiesPath) attempts.push(authenticatedArgs);
-    attempts.push(commonArgs);
-    let lastError: unknown;
-    let botBlockError: CommandExecutionError | undefined;
-    for (const args of attempts) {
-      try {
-        await runCommand(
-          input.env.YTDLP_PATH,
-          args,
-          { ...(input.signal ? { signal: input.signal } : {}), timeoutMs: 8 * 60 * 60 * 1_000 },
-        );
-        lastError = undefined;
-        break;
-      } catch (error) {
-        lastError = error;
-        if (error instanceof CommandExecutionError && /HTTP Error 429|Too Many Requests|sign in to confirm|not a bot|bot detection/i.test(error.stderr)) {
-          botBlockError ??= error;
-          // A challenge can be specific to the selected player client. Keep
-          // trying the small, bounded fallback list instead of preventing the
-          // public embedded/VR clients from getting a chance to succeed.
+    await runYouTubeAttempts({
+      executable: input.env.YTDLP_PATH,
+      attempts: youtubeAttempts({ ...input, ...(cookiesPath ? { cookiesPath } : {}) }),
+      timeoutMs: input.env.YTDLP_DOWNLOAD_TIMEOUT_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
+      onEvent: (event) => downloadLogger.info({ ...event, jobId: input.jobId }, "youtube_download_attempt"),
+      validateOutput: async () => {
+        const output = await stat(input.destination).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          throw new PipelineError("SOURCE_EMPTY", "A importação terminou sem produzir um arquivo de vídeo.");
+        });
+        if (output.size <= 0) throw new PipelineError("SOURCE_EMPTY", "A importação produziu um arquivo vazio.");
+        if (output.size > input.env.MAX_UPLOAD_BYTES) {
+          await unlink(input.destination).catch(() => undefined);
+          throw new PipelineError("SOURCE_TOO_LARGE", "O vídeo excede o limite de tamanho configurado.");
         }
-      }
-    }
-    if (lastError) {
-      if (botBlockError) {
-        throw new PipelineError("YTDLP_BOT_BLOCKED", botBlockError.message, false, botBlockError);
-      }
-      throw lastError;
-    }
-  } catch (error) {
-    if (!(error instanceof CommandExecutionError)) throw error;
-    throw new PipelineError(
-      "YTDLP_DOWNLOAD_FAILED",
-      error.message,
-      isRetryableYtDlpFailure(error.stderr),
-      error,
-    );
+      },
+    });
   } finally {
     if (cookiesPath) await unlink(cookiesPath).catch(() => undefined);
-  }
-  const output = await stat(input.destination);
-  if (output.size <= 0) throw new PipelineError("SOURCE_EMPTY", "yt-dlp produced an empty file");
-  if (output.size > input.env.MAX_UPLOAD_BYTES) {
-    await unlink(input.destination).catch(() => undefined);
-    throw new PipelineError(
-      "SOURCE_TOO_LARGE",
-      `Downloaded source exceeds the ${input.env.MAX_UPLOAD_BYTES} byte limit`,
-    );
   }
 }
 
 export function isRetryableYtDlpFailure(stderr: string): boolean {
-  return !/(unsupported url|video unavailable|private video|members[- ]only|sign in to confirm|requested format is not available|does not pass filter)/i.test(
-    stderr,
-  );
+  return classifyYouTubeFailure(stderr).retryable;
 }
 
 export async function downloadSource(input: {
   source: SourceDescriptor;
   existingStorageKey?: string | null;
+  jobId?: string;
   workingDirectory: string;
   env: WorkerEnv;
   signal?: AbortSignal;
@@ -440,6 +340,7 @@ export async function downloadSource(input: {
       url: publicUrl.href,
       destination,
       env: input.env,
+      ...(input.jobId ? { jobId: input.jobId } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
     return {

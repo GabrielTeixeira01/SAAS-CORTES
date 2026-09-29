@@ -1081,6 +1081,7 @@ export class VideoPipeline {
         userId: data.userId,
       });
       const downloaded = await downloadSource({
+        jobId: data.jobId,
         source: data.source as SourceDescriptor,
         existingStorageKey: video.sourceStorageKey,
         workingDirectory,
@@ -1385,6 +1386,7 @@ export class VideoPipeline {
               );
             })();
       const downloaded = await downloadSource({
+        jobId: data.jobId,
         source,
         existingStorageKey: video.sourceStorageKey,
         workingDirectory,
