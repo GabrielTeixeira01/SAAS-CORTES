@@ -1147,6 +1147,24 @@ a {
   white-space: nowrap;
 }
 
+.failed-card-close {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.failed-card-close:hover {
+  background: rgba(255, 173, 184, 0.12);
+}
+
 .how-it-works {
   grid-column: 1 / -1;
   padding-top: 55px;

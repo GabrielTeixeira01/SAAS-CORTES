@@ -739,6 +739,13 @@ export function Dashboard() {
               api.getJob(session.jobId),
             ],
           );
+          // Failed or canceled work is not an active session. Leaving it in
+          // local storage restored the failure card every time the user
+          // refreshed the page.
+          if (isJobFailed(restoredJob.status)) {
+            forgetSession();
+            return;
+          }
           setProject(projectResult.project);
           setVideo(restoredVideo);
           setJob(restoredJob);
@@ -816,6 +823,7 @@ export function Dashboard() {
           setActiveJobs((knownJobs) =>
             knownJobs.filter((known) => known.id !== current.id),
           );
+          if (isJobFailed(current.status)) forgetSession();
           void loadProjectsLibrary();
         }
       } catch (pollError) {
@@ -2433,7 +2441,15 @@ export function Dashboard() {
 
             {job && isJobFailed(job.status) ? (
               <div className="failed-card generation-only" role="alert">
-                <X />
+                <button
+                  className="failed-card-close"
+                  type="button"
+                  aria-label="Fechar aviso de processamento"
+                  title="Fechar"
+                  onClick={resetNewProjectState}
+                >
+                  <X size={18} />
+                </button>
                 <div>
                   <strong>O processamento não terminou</strong>
                   <p>
