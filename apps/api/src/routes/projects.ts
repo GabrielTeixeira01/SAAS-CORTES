@@ -51,6 +51,14 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
       where: {
         userId: user.id,
         archivedAt: null,
+        // A project shell is created before a source is accepted. It is not a
+        // library item until it has a non-canceled source, a clip, or music.
+        // This also hides old empty shells left behind by prior cancellations.
+        OR: [
+          { videos: { some: { status: { not: VideoStatus.CANCELED } } } },
+          { clips: { some: { status: { not: ClipStatus.CANCELED } } } },
+          { musicUploads: { some: {} } },
+        ],
         ...(query.search
           ? { name: { contains: query.search, mode: "insensitive" } }
           : {}),

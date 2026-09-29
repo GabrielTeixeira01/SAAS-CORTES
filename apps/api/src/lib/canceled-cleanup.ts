@@ -72,11 +72,13 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
     ]),
   ].filter((key): key is string => Boolean(key));
 
-  const storageResults = await Promise.allSettled(
+  // Storage cleanup must never keep a canceled project visible. Object
+  // deletion is best-effort: a later lifecycle rule can retry an orphaned
+  // object, whereas leaving the database records here creates an empty card
+  // in the user's library forever.
+  await Promise.allSettled(
     [...new Set(keys)].map((key) => storage.deleteObject(key)),
   );
-  const storageFailure = storageResults.find((result) => result.status === "rejected");
-  if (storageFailure?.status === "rejected") throw storageFailure.reason;
 
   const [videoDelete, clipDelete] = await prisma.$transaction([
     prisma.video.deleteMany({
