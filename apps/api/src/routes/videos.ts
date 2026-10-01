@@ -57,7 +57,11 @@ const alreadyProcessingStatuses = new Set<VideoStatus>([
   VideoStatus.PROCESSING,
   VideoStatus.COMPLETED,
 ]);
-const multipartThresholdBytes = 16 * 1024 * 1024;
+// Backblaze multipart uploads require the browser to read an ETag for every
+// part and are more sensitive to intermediary/CORS failures. A regular
+// presigned PUT is supported for files in this range and is more compatible
+// across mobile browsers, so reserve multipart for genuinely large sources.
+const multipartThresholdBytes = 256 * 1024 * 1024;
 const multipartPartSizeBytes = 10 * 1024 * 1024;
 const multipartCompleteSchema = z.object({
   uploadId: z.string().min(1).max(1_000),
