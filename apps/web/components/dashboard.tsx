@@ -1416,6 +1416,14 @@ export function Dashboard() {
     pushAppNavigation({ clipforge: true, view: "create" });
   }
 
+  function uploadAfterYouTubeFailure() {
+    if (!requireSignedIn()) return;
+    resetNewProjectState();
+    setMode("file");
+    pushAppNavigation({ clipforge: true, view: "create" });
+    window.setTimeout(() => fileInputRef.current?.click(), 0);
+  }
+
   function openHome() {
     setActiveTab("home");
     pushAppNavigation({ clipforge: true, view: "home" });
@@ -2457,13 +2465,25 @@ export function Dashboard() {
                       "Confira as credenciais dos serviços e tente novamente."}
                   </p>
                 </div>
-                <button
-                  className="button button-secondary button-small"
-                  type="button"
-                  onClick={startNewProject}
-                >
-                  Tentar outro vídeo
-                </button>
+                <div className="failed-card-actions">
+                  {job.errorCode === "YTDLP_BOT_BLOCKED" ||
+                  job.errorCode === "YTDLP_DOWNLOAD_FAILED" ? (
+                    <button
+                      className="button button-primary button-small"
+                      type="button"
+                      onClick={uploadAfterYouTubeFailure}
+                    >
+                      <CloudUpload size={15} /> Enviar arquivo agora
+                    </button>
+                  ) : null}
+                  <button
+                    className="button button-secondary button-small"
+                    type="button"
+                    onClick={startNewProject}
+                  >
+                    Tentar outro vídeo
+                  </button>
+                </div>
               </div>
             ) : null}
 

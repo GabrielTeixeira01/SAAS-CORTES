@@ -1142,8 +1142,14 @@ a {
   color: #e0a7af;
 }
 
-.failed-card .button {
+.failed-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+
+.failed-card-actions .button {
   white-space: nowrap;
 }
 
@@ -2577,9 +2583,14 @@ footer {
     flex-wrap: wrap;
   }
 
-  .failed-card .button {
+  .failed-card-actions {
     width: 100%;
+    flex-direction: column;
     margin-left: 0;
+  }
+
+  .failed-card-actions .button {
+    width: 100%;
   }
 
   .feature-card {
