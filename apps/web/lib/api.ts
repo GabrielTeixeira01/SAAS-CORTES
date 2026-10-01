@@ -199,7 +199,8 @@ async function retryUploadPart(input: {
 }): Promise<string> {
   let lastError: unknown;
   let url = input.url;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  const maxAttempts = 5;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       if (attempt > 0 && input.refreshUrl) url = await input.refreshUrl();
       input.onProgress?.(0);
@@ -207,7 +208,10 @@ async function retryUploadPart(input: {
     } catch (error) {
       if (input.signal?.aborted) throw error;
       lastError = error;
-      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 500 * 2 ** attempt));
+      if (attempt < maxAttempts - 1) {
+        const delayMs = Math.min(8_000, 1_000 * 2 ** attempt);
+        await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+      }
     }
   }
   throw lastError;
@@ -499,7 +503,10 @@ export class ApiClient {
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) controller.abort();
       let nextIndex = 0;
-      const workers = Array.from({ length: Math.min(3, ticket.multipart.parts.length) }, async () => {
+      // Two concurrent parts keep uploads fast without overwhelming mobile and
+      // unstable Wi-Fi connections. Completed parts remain on object storage,
+      // so retrying a failed part never restarts the whole file.
+      const workers = Array.from({ length: Math.min(2, ticket.multipart.parts.length) }, async () => {
         while (nextIndex < ticket.multipart!.parts.length) {
           const part = ticket.multipart!.parts[nextIndex++];
           if (!part) return;
