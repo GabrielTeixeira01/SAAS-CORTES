@@ -48,6 +48,7 @@ export function youtubeAttempts(input: {
 }): YouTubeAttempt[] {
   const common = [
     "--ignore-config", "--no-playlist", "--no-progress",
+    ...(input.env.YTDLP_PROXY_URL ? ["--proxy", input.env.YTDLP_PROXY_URL] : []),
     "--continue", "--part", "--no-force-overwrites",
     "--socket-timeout", "30",
     "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "1",

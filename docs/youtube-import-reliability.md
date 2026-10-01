@@ -70,6 +70,16 @@ duração, quota, billing ou autorização foi removido.
 7. Reverter a política de perfis se vídeos anteriormente disponíveis regredirem.
    Registrar versão do yt-dlp, região e intervalo do teste; não publicar segredos.
 
+## Experimento opcional com proxy
+
+`YTDLP_PROXY_URL` direciona todas as requisições do yt-dlp pelo mesmo proxy;
+sem a variável, o comportamento permanece direto. Para o teste gratuito do
+Oxylabs Web Unblocker, usar a URL autenticada fornecida pelo painel e guardá-la
+somente como secret do worker no Railway. Nunca registrar ou commitar a URL.
+O experimento deve começar com `--simulate` e depois usar apenas mídia própria
+ou autorizada. Confirmar previamente que o fornecedor permite transferência de
+mídia do alvo: liberar HTML não significa necessariamente liberar os streams.
+
 ## Próximas etapas de escala (proposta, não implementadas nesta etapa)
 
 Separar admissão/importação da transcrição/renderização em filas idempotentes.

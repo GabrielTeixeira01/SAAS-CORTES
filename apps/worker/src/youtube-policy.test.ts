@@ -38,6 +38,20 @@ describe("YouTube import policy", () => {
     }
   });
 
+  it("routes every extractor request through the configured proxy", () => {
+    const proxyUrl = "http://customer:test-secret@unblock.oxylabs.io:60000";
+    const proxyAttempts = youtubeAttempts({
+      env: loadWorkerEnv({ OLLAMA_API_KEY: "test", YTDLP_PROXY_URL: proxyUrl }),
+      url: "https://www.youtube.com/watch?v=example",
+      destination: "/tmp/source.mp4",
+    });
+    for (const attempt of proxyAttempts) {
+      const proxyIndex = attempt.args.indexOf("--proxy");
+      expect(proxyIndex).toBeGreaterThanOrEqual(0);
+      expect(attempt.args[proxyIndex + 1]).toBe(proxyUrl);
+    }
+  });
+
   it("falls back on extractor incompatibility and shares the original deadline", async () => {
     let now = 1000;
     vi.spyOn(Date, "now").mockImplementation(() => now);

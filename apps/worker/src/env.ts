@@ -71,6 +71,11 @@ const workerEnvSchema = z
     YTDLP_PATH: z.string().trim().min(1).default("yt-dlp"),
     YTDLP_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().min(60_000).max(8 * 60 * 60_000).default(2 * 60 * 60_000),
     YTDLP_MAX_HEIGHT: z.coerce.number().int().min(360).max(1080).default(1080),
+    // Optional authenticated HTTP(S)/SOCKS proxy used only by yt-dlp.
+    YTDLP_PROXY_URL: z.string().url().refine(
+      (value) => ["http:", "https:", "socks4:", "socks5:", "socks5h:"].includes(new URL(value).protocol),
+      "YTDLP_PROXY_URL must use HTTP(S) or SOCKS",
+    ).optional(),
     // Base64-encoded Netscape cookie file from a dedicated YouTube account.
     // This is optional: public sources continue to work without it.
     YTDLP_COOKIES_BASE64: optionalNonemptyString,
