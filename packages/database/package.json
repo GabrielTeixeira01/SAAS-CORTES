@@ -31,8 +31,8 @@
   },
   "dependencies": {
     "@clipforge/shared": "*",
-    "@prisma/client": "^6.12.0",
-    "prisma": "^6.12.0"
+    "@prisma/client": "^7.10.0",
+    "prisma": "^7.10.0"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
