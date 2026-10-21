@@ -30,7 +30,7 @@ RUN apt-get update \
 
 # The Python image already contains the interpreter and pip.  Starting from it
 # avoids installing a second Python runtime during the Railway image build.
-FROM python:3.11-slim-bookworm AS runtime
+FROM python:3.15-slim-bookworm AS runtime
 
 COPY --from=build /usr/local /usr/local
 
