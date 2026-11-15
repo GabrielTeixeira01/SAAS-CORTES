@@ -89,8 +89,9 @@ export const clipRoutes: FastifyPluginAsync = async (fastify) => {
     const clips = await prisma.clip.findMany({
       where: {
         projectId,
+        video: { status: { notIn: ["FAILED", "CANCELED"] } },
         ...(query.videoId ? { videoId: query.videoId } : {}),
-        ...(query.status ? { status: query.status } : { status: { not: ClipStatus.CANCELED } }),
+        ...(query.status ? { status: query.status } : { status: { notIn: [ClipStatus.CANCELED, ClipStatus.FAILED] } }),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: query.limit + 1,

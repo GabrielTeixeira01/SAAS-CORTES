@@ -63,7 +63,7 @@ type YtDlpRunner = (input: {
   timeoutMs: number;
 }) => Promise<string>;
 
-const maximumMetadataOutputBytes = 1024 * 1024;
+const maximumMetadataOutputBytes = 8 * 1024 * 1024;
 let activeInspections = 0;
 
 function parseIso8601Duration(value: unknown): number {

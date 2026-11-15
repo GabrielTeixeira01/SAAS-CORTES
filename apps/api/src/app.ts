@@ -16,6 +16,7 @@ import { ZodError } from "zod";
 import { getEnv } from "./config/env.js";
 import { jsonStringify } from "./lib/http.js";
 import { assertDependenciesReady } from "./lib/readiness.js";
+import { cleanupCanceledArtifacts } from "./lib/canceled-cleanup.js";
 import { authPlugin } from "./plugins/auth.js";
 import { authRoutes } from "./routes/auth.js";
 import { billingRoutes } from "./routes/billing.js";
@@ -189,7 +190,26 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(billingRoutes, { prefix: "/v1" });
 
   let creditRenewalTimer: NodeJS.Timeout | undefined;
+  let discardedMediaTimer: NodeJS.Timeout | undefined;
+  let discardedMediaCleanup: Promise<void> | undefined;
   app.addHook("onReady", async () => {
+    const runDiscardedMediaCleanup = () => {
+      if (discardedMediaCleanup) return;
+      discardedMediaCleanup = (async () => {
+        const owners = await prisma.project.findMany({
+          where: { videos: { some: { status: { in: ["FAILED", "CANCELED"] }, OR: [
+            { project: { archivedAt: null } }, { sourceStorageKey: { not: null } },
+            { transcriptStorageKey: { not: null } }, { clips: { some: {} } },
+          ] } } },
+          select: { userId: true }, distinct: ["userId"],
+        });
+        for (const owner of owners) await cleanupCanceledArtifacts(owner.userId);
+      })().catch((error) => app.log.error({ err: error }, "Discarded media cleanup deferred"))
+        .finally(() => { discardedMediaCleanup = undefined; });
+    };
+    discardedMediaTimer = setInterval(runDiscardedMediaCleanup, 60_000);
+    discardedMediaTimer.unref();
+    runDiscardedMediaCleanup();
     const runCreditMaintenance = async () => {
       try {
         await renewDueCreditWallets();
@@ -204,6 +224,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
   app.addHook("onClose", async () => {
     if (creditRenewalTimer) clearInterval(creditRenewalTimer);
+    if (discardedMediaTimer) clearInterval(discardedMediaTimer);
+    await discardedMediaCleanup;
   });
 
   app.setNotFoundHandler((request, reply) => {

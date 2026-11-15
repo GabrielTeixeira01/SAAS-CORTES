@@ -3,9 +3,11 @@ import {
   ProcessingJobStatus,
   ProjectStatus,
   VideoStatus,
+  Prisma,
   prisma,
 } from "@clipforge/database";
 import { storage } from "@clipforge/storage";
+import { lockUserAdmission } from "./admission.js";
 
 const activeJobStatuses = [
   ProcessingJobStatus.QUEUED,
@@ -13,19 +15,32 @@ const activeJobStatuses = [
   ProcessingJobStatus.RETRYING,
 ];
 
-/**
- * Removes artifacts that were explicitly canceled by the user. Completed
- * videos and ready clips are deliberately left untouched.
- */
+const discardedVideoStatuses = [VideoStatus.CANCELED, VideoStatus.FAILED];
+
+/** Remove terminal video media while retaining job records for credit refunds. */
 export async function cleanupCanceledArtifacts(userId: string): Promise<{
   videos: number;
   clips: number;
 }> {
+  return prisma.$transaction(async (transaction) => {
+    await lockUserAdmission(transaction, userId);
+    return cleanupDiscardedMedia(transaction, userId);
+  }, { timeout: 60_000 });
+}
+
+async function cleanupDiscardedMedia(prisma: Prisma.TransactionClient, userId: string) {
   const canceledVideos = await prisma.video.findMany({
     where: {
-      project: { userId, archivedAt: null },
-      status: VideoStatus.CANCELED,
+      project: { userId },
+      status: { in: discardedVideoStatuses },
+      updatedAt: { lt: new Date(Date.now() - 30_000) },
       jobs: { none: { status: { in: activeJobStatuses } } },
+      OR: [
+        { project: { archivedAt: null } },
+        { sourceStorageKey: { not: null } },
+        { transcriptStorageKey: { not: null } },
+        { clips: { some: {} } },
+      ],
     },
     select: {
       id: true,
@@ -45,7 +60,7 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
   const canceledClips = await prisma.clip.findMany({
     where: {
       status: ClipStatus.CANCELED,
-      video: { project: { userId, archivedAt: null }, status: { not: VideoStatus.CANCELED } },
+      video: { project: { userId, archivedAt: null }, status: { notIn: discardedVideoStatuses } },
     },
     select: {
       id: true,
@@ -72,25 +87,28 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
     ]),
   ].filter((key): key is string => Boolean(key));
 
-  // Storage cleanup must never keep a canceled project visible. Object
-  // deletion is best-effort: a later lifecycle rule can retry an orphaned
-  // object, whereas leaving the database records here creates an empty card
-  // in the user's library forever.
-  await Promise.allSettled(
+  // Retain storage keys after a failed deletion so maintenance can retry.
+  await Promise.all(
     [...new Set(keys)].map((key) => storage.deleteObject(key)),
   );
 
-  const [videoDelete, clipDelete] = await prisma.$transaction([
-    prisma.video.deleteMany({
-      where: { id: { in: canceledVideos.map((video) => video.id) }, status: VideoStatus.CANCELED },
+  const [videoDelete, clipDelete] = await Promise.all([
+    prisma.video.updateMany({
+      where: { id: { in: canceledVideos.map((video) => video.id) }, status: { in: discardedVideoStatuses } },
+      data: {
+        sourceStorageKey: null, sourceSizeBytes: null, transcriptStorageKey: null,
+        transcriptText: null, transcriptJson: Prisma.DbNull, sourceUrl: null,
+      },
     }),
     prisma.clip.deleteMany({
-      where: { id: { in: canceledClips.map((clip) => clip.id) }, status: ClipStatus.CANCELED },
+      where: { OR: [
+        { id: { in: canceledClips.map((clip) => clip.id) }, status: ClipStatus.CANCELED },
+        { videoId: { in: canceledVideos.map((video) => video.id) } },
+      ] },
     }),
   ]);
 
-  // Removing the canceled source also cascades its jobs and clips. Do not
-  // leave an empty project card behind in the user's library.
+  // Archive projects whose remaining sources are all terminal failures.
   const projectIds = [...new Set(canceledVideos.map((video) => video.projectId))];
   if (projectIds.length > 0) {
     await prisma.project.updateMany({
@@ -99,7 +117,7 @@ export async function cleanupCanceledArtifacts(userId: string): Promise<{
         userId,
         status: ProjectStatus.ACTIVE,
         archivedAt: null,
-        videos: { none: {} },
+        videos: { none: { status: { notIn: discardedVideoStatuses } } },
         clips: { none: {} },
         musicUploads: { none: {} },
       },

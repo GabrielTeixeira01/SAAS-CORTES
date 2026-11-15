@@ -51,13 +51,10 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
       where: {
         userId: user.id,
         archivedAt: null,
-        // A project shell is created before a source is accepted. It is not a
-        // library item until it has a non-canceled source, a clip, or music.
-        // This also hides old empty shells left behind by prior cancellations.
+        // Show projects with usable sources or clips, including work in progress.
         OR: [
-          { videos: { some: { status: { not: VideoStatus.CANCELED } } } },
-          { clips: { some: { status: { not: ClipStatus.CANCELED } } } },
-          { musicUploads: { some: {} } },
+          { videos: { some: { status: { notIn: [VideoStatus.CANCELED, VideoStatus.FAILED] } } } },
+          { clips: { some: { status: { notIn: [ClipStatus.CANCELED, ClipStatus.FAILED] }, video: { status: { notIn: [VideoStatus.CANCELED, VideoStatus.FAILED] } } } } },
         ],
         ...(query.search
           ? { name: { contains: query.search, mode: "insensitive" } }
@@ -93,7 +90,7 @@ export const projectRoutes: FastifyPluginAsync = async (fastify) => {
       include: {
         _count: { select: { videos: true, clips: true } },
         videos: {
-          where: { status: { not: VideoStatus.CANCELED } },
+          where: { status: { notIn: [VideoStatus.CANCELED, VideoStatus.FAILED] } },
           orderBy: { createdAt: "desc" },
           take: 50,
         },
