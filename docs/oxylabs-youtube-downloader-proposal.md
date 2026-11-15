@@ -1,6 +1,28 @@
 # Proposta: Oxylabs como origem de download do YouTube
 
-**Status:** proposta para validação, ainda não implementada.
+**Status** Integração opcional implementada no worker. Entrega real pela Oxylabs e gravação no R2 pendentes de validação com credenciais.
+
+## Ativação do piloto
+
+Configure no serviço worker do Railway as variáveis abaixo.
+
+```env
+YOUTUBE_DOWNLOAD_PROVIDER=oxylabs
+OXYLABS_USERNAME=usuario-da-api
+OXYLABS_PASSWORD=senha-da-api
+OXYLABS_STORAGE_URL=https://ACCESS_KEY:SECRET@ACCOUNT_ID.r2.cloudflarestorage.com/BUCKET/oxylabs
+YTDLP_MAX_HEIGHT=1080
+```
+
+O endpoint e bucket devem coincidir com a configuração R2 do worker. Use credenciais de acesso ao bucket e codifique caracteres especiais de usuário/senha na URL. O prefixo `oxylabs` recebe subpastas exclusivas por job. A implementação lê o resultado com as credenciais R2 já configuradas no worker. Esta versão usa o mesmo bucket para entrada e processamento. Se quiser credenciais de fornecedor isoladas do bucket principal, use um bucket dedicado com uma instância de piloto configurada para ele.
+
+Configure uma regra de expiração de objetos no prefixo `oxylabs/imports/` para remover entradas após sete dias. O pipeline salva sua cópia definitiva nas chaves de usuário já existentes. Considere essa duplicação no espaço disponível. Cancelamentos interrompem a consulta local, mas o pedido remoto pode continuar e entregar o objeto depois.
+
+No serviço API, configure `YOUTUBE_API_KEY` para usar a API oficial na consulta de metadados. Sem essa configuração, a validação inicial pode continuar usando yt-dlp a partir do Railway, antes de chegar ao downloader externo.
+
+O worker consulta o status a cada dez segundos e mantém o identificador externo no Redis por sete dias. Falhas transitórias na consulta reaproveitam esse identificador nas tentativas da fila. Se o envio ficar sem confirmação, o job termina com `OXYLABS_SUBMISSION_UNCERTAIN`. Confira o painel Oxylabs antes de reconciliar o registro Redis `youtube:oxylabs:<hash>` ou criar outro pedido. O hash usa o job interno, ID do vídeo e destino de armazenamento. Alterar o destino muda o identificador dessa importação.
+
+Nesta versão, a consulta assíncrona ocupa uma vaga do worker até terminar. Uma fila de importação separada continua como evolução de escala. O arquivo recebido passa pelo limite de bytes e pelo FFprobe do pipeline atual. Os limites de duração e quota continuam sendo aplicados pelo ClipForge, mas o fornecedor pode já ter concluído e cobrado o download quando a validação local o rejeita.
 
 ## Objetivo
 

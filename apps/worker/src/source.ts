@@ -11,6 +11,7 @@ import { pino } from "pino";
 import type { WorkerEnv } from "./env.js";
 import { PipelineError } from "./errors.js";
 import { classifyYouTubeFailure, runYouTubeAttempts, youtubeAttempts } from "./youtube-policy.js";
+import { requestOxylabsSource } from "./oxylabs.js";
 
 const downloadLogger = pino({ name: "youtube-import" });
 
@@ -251,6 +252,21 @@ async function downloadYouTube(input: {
   signal?: AbortSignal;
   jobId?: string;
 }): Promise<void> {
+  if (input.env.YOUTUBE_DOWNLOAD_PROVIDER === "oxylabs") {
+    if (!input.jobId) throw new PipelineError("OXYLABS_JOB_REQUIRED", "A importação Oxylabs precisa de um identificador de job.");
+    const key = await requestOxylabsSource({ ...input, jobId: input.jobId });
+    const object = await storage.headObject(key);
+    if (!object.exists) throw new PipelineError("OXYLABS_OBJECT_MISSING", "O arquivo importado ainda não está disponível no R2.", true);
+    if (!object.contentLength || object.contentLength > input.env.MAX_UPLOAD_BYTES) {
+      throw new PipelineError("SOURCE_TOO_LARGE", "O arquivo importado está vazio ou excede o limite configurado.");
+    }
+    const signed = await storage.createPresignedDownload({ key, expiresInSeconds: 3_600 });
+    await fetchToFile({
+      url: signed.url, destination: input.destination, maxBytes: input.env.MAX_UPLOAD_BYTES,
+      trustedUrl: true, ...(input.signal ? { signal: input.signal } : {}),
+    });
+    return;
+  }
   let cookiesPath: string | undefined;
   if (input.env.YTDLP_COOKIES_BASE64) {
     try {

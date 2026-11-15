@@ -69,6 +69,10 @@ const workerEnvSchema = z
     FFMPEG_PATH: z.string().trim().min(1).default("ffmpeg"),
     FFPROBE_PATH: z.string().trim().min(1).default("ffprobe"),
     YTDLP_PATH: z.string().trim().min(1).default("yt-dlp"),
+    YOUTUBE_DOWNLOAD_PROVIDER: z.enum(["ytdlp", "oxylabs"]).default("ytdlp"),
+    OXYLABS_USERNAME: optionalNonemptyString,
+    OXYLABS_PASSWORD: optionalNonemptyString,
+    OXYLABS_STORAGE_URL: optionalNonemptyString,
     YTDLP_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().min(60_000).max(8 * 60 * 60_000).default(2 * 60 * 60_000),
     YTDLP_MAX_HEIGHT: z.coerce.number().int().min(360).max(1080).default(1080),
     // Optional authenticated HTTP(S)/SOCKS proxy used only by yt-dlp.
@@ -124,6 +128,11 @@ const workerEnvSchema = z
       .default("veryfast"),
   })
   .superRefine((env, context) => {
+    if (env.YOUTUBE_DOWNLOAD_PROVIDER === "oxylabs") {
+      for (const key of ["OXYLABS_USERNAME", "OXYLABS_PASSWORD", "OXYLABS_STORAGE_URL", "REDIS_URL"] as const) {
+        if (!env[key]) context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is required for Oxylabs downloads` });
+      }
+    }
     if (env.AI_PROVIDER === "groq" && !env.GROQ_API_KEY) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
