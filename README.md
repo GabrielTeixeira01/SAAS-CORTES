@@ -1,111 +1,139 @@
-# ClipForge
+# ClipForge AI
 
-MVP de um SaaS que transforma vídeos longos em clipes verticais 9:16. O usuário envia um arquivo ou link; um worker assíncrono transcreve o áudio localmente com faster-whisper, pede ao Ollama Cloud uma seleção editorial, corta e reenquadra o vídeo com FFmpeg, gera legendas `.ass` com efeito karaokê e publica os resultados no Cloudflare R2.
+[Português](README.md) · [English](README.en.md)
+
+<p align="center">
+  <strong>Transforme vídeos longos em clipes verticais prontos para revisar e publicar.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/GabrielTeixeira01/SAAS-CORTES/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GabrielTeixeira01/SAAS-CORTES/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/GabrielTeixeira01/SAAS-CORTES/actions/workflows/security.yml"><img alt="CodeQL" src="https://github.com/GabrielTeixeira01/SAAS-CORTES/actions/workflows/security.yml/badge.svg?branch=main"></a>
+</p>
+
+ClipForge é um MVP de SaaS para transformar vídeos longos em cortes verticais 9:16. A aplicação recebe um arquivo ou link, transcreve o áudio, sugere momentos com IA e renderiza clipes com legendas. O usuário acompanha o processamento e pode ajustar os cortes antes de exportar.
+
+> Projeto de portfólio em evolução. O repositório documenta arquitetura, setup e decisões técnicas. O processamento completo depende de credenciais de IA, armazenamento e e-mail; não há demo pública configurada aqui.
+
+## Visão do produto
+
+![Tela de envio de vídeo do ClipForge](apps/web/public/workflow-current-upload.png)
+
+<details>
+  <summary>Ver o processamento e os resultados</summary>
+
+  <p><img src="apps/web/public/workflow-current-processing.png" alt="Acompanhamento das etapas de processamento" width="100%"></p>
+  <p><img src="apps/web/public/workflow-current-results.png" alt="Biblioteca de cortes verticais gerados" width="100%"></p>
+</details>
 
 ## O que está implementado
 
-- upload direto para R2/MinIO com URL assinada, sem passar o arquivo pela API;
-- ingestão por URL HTTPS e suporte a YouTube no worker via `yt-dlp`;
-- fila BullMQ/Redis, retries e progresso persistido no PostgreSQL;
-- transcrição local com faster-whisper em chunks de áudio e timestamps por palavra;
-- análise estruturada dos momentos virais com Ollama Cloud, validação Zod e limites de 30–90 s;
-- enquadramento central, manual ou com acompanhamento de rosto, encode H.264/AAC e legendas karaokê queimadas pelo FFmpeg/libass;
-- dashboard Next.js com upload, polling, player, timeline, edição dos clipes produzidos, nova renderização e download;
-- autenticação Clerk em produção e identidade local explícita em desenvolvimento;
-- planos Grátis, Iniciante e Pró, carteira atômica de créditos, Checkout/Portal Stripe e webhooks idempotentes;
-- barreiras de admissão por usuário para uploads pendentes, jobs simultâneos e novos vídeos por dia.
+- Upload direto para Cloudflare R2 ou MinIO com URLs assinadas e multipart.
+- Ingestão de links HTTPS e fontes compatíveis com o worker.
+- Fila assíncrona BullMQ com progresso persistido, retries e recuperação de jobs.
+- Transcrição local com faster-whisper e timestamps por palavra.
+- Seleção editorial estruturada por LLM, validada antes de criar cortes.
+- Renderização vertical com FFmpeg, legendas ASS estilo karaokê e opções de reenquadramento.
+- Dashboard para acompanhar tarefas, revisar cortes, ajustar o enquadramento e exportar novas versões.
+- Autenticação, projetos isolados por usuário, créditos e integração opcional com Stripe.
 
-## Estrutura
+## Arquitetura
 
-```text
-apps/
-  api/       Fastify: autenticação, projetos, uploads, jobs, clipes e billing
-  web/       Next.js App Router: dashboard, geração e biblioteca de clipes
-  worker/    consumidor BullMQ e orquestração do pipeline de vídeo
-packages/
-  database/  schema Prisma e cliente PostgreSQL
-  queue/     contratos e producer BullMQ
-  shared/    schemas Zod e contratos compartilhados
-  storage/   cliente R2/S3, chaves e URLs assinadas
-  video/     FFmpeg/ffprobe, ASS, transcrição e prompt/parser viral
-docs/        arquitetura, API, pipeline, prompt e deploy
+A API valida e agenda o trabalho; o worker executa o pipeline de mídia em segundo plano. PostgreSQL guarda o estado durável, Redis entrega os jobs e o storage recebe arquivos e resultados.
+
+```mermaid
+flowchart LR
+  Browser[Next.js dashboard] -->|API requests| API[Fastify API]
+  API --> DB[(PostgreSQL + Prisma)]
+  API -->|enqueue| Queue[(Redis + BullMQ)]
+  API -->|signed upload URL| Browser
+  Browser -->|direct upload| Storage[(R2 / MinIO)]
+  Queue --> Worker[Node.js worker]
+  Worker --> Source[URL / yt-dlp]
+  Worker --> Whisper[faster-whisper]
+  Worker --> LLM[Ollama Cloud]
+  Worker --> FFmpeg[FFmpeg + libass]
+  Worker -->|source and clips| Storage
+  Worker -->|job state and progress| DB
+  Browser -->|polling| API
 ```
 
-## Execução local
+### Decisões técnicas em destaque
 
-cd "C:\Users\ri-qu\OneDrive\Área de Trabalho\SAAs"
-npm run services:start
+- **Processamento fora da API:** tarefas de mídia não ocupam uma requisição HTTP longa.
+- **Estado recuperável:** o banco é a fonte de verdade dos jobs; a fila cuida da entrega e das tentativas.
+- **Uploads escaláveis:** o navegador envia arquivos diretamente ao storage, sem fazer a API intermediar os bytes.
+- **Limites de domínio:** acesso a projetos é filtrado pelo usuário e URLs externas são validadas antes do download.
+- **Cobrança auditável:** créditos usam transações idempotentes e webhooks do Stripe são deduplicados.
+
+## Stack
+
+| Camada | Tecnologias |
+| --- | --- |
+| Interface | Next.js, React, TypeScript |
+| API | Fastify, TypeScript, Zod |
+| Jobs | Redis, BullMQ |
+| Dados | PostgreSQL, Prisma |
+| Mídia | Python, faster-whisper, yt-dlp, FFmpeg, libass |
+| IA | Ollama Cloud; opção de provedor alternativo via configuração |
+| Armazenamento | Cloudflare R2 ou MinIO |
+| Deploy | Docker e Railway |
+
+## Executar localmente
+
+### Requisitos
+
+- Node.js 22.9 ou superior e npm.
+- Docker com Docker Compose.
+- Python 3.11 e FFmpeg/ffprobe disponíveis para executar o worker de mídia localmente.
+
+### Inicialização
+
+No PowerShell, na raiz do repositório:
+
+```powershell
+npm ci
+Copy-Item .env.example .env
+python -m pip install -r apps/worker/requirements.txt
+docker compose up -d
+```
+
+Edite o arquivo **.env** e configure pelo menos um provedor de IA. Para usar o login por código de e-mail, configure também um provedor de e-mail. Mantenha credenciais reais apenas no arquivo local ou no gerenciador de segredos do deploy.
+
+No Windows, ajuste **PYTHON_PATH** para **python** no arquivo **.env** se o comando **python3** não estiver disponível.
+
+```powershell
 npm run db:migrate
 npm run dev
-
-Com PostgreSQL, Redis para Windows e MinIO instalados, inicialize todo o ambiente local (serviços, migrações e aplicação) com um único comando:
-
-```powershell
-npm run start:local
 ```
 
-Com os serviços ativos, valide a jornada principal usando um vídeo curto:
+Abra [http://localhost:3000](http://localhost:3000). As instruções detalhadas de autenticação, storage e produção estão em [docs/deployment.md](docs/deployment.md) e [docs/authentication.md](docs/authentication.md). As variáveis disponíveis e seus valores locais de exemplo estão em [.env.example](.env.example).
 
-```powershell
-npm run smoke:e2e -- "C:\caminho\video.mp4"
-```
+## Qualidade e segurança
 
-O smoke test cria duas identidades de desenvolvimento, confirma o isolamento entre contas, envia o vídeo, aguarda o processamento e valida o download de um clipe.
+O GitHub Actions executa lint, typecheck, testes, build, auditoria de dependências e builds das imagens Docker. O CodeQL analisa o código JavaScript/TypeScript. Os workflows ficam em [.github/workflows](.github/workflows).
 
-O comando permanece em execução enquanto a aplicação estiver ativa. Para executar cada etapa separadamente:
-
-```powershell
-npm run services:start
-npm run db:migrate
-npm run dev
-```
-
-Os dados ficam em `%LOCALAPPDATA%\ClipForge`, fora do repositório e da pasta sincronizada pelo OneDrive. Após interromper a aplicação com `Ctrl+C`, encerre os serviços locais com:
-
-```powershell
-npm run stop:local
-```
-
-Depois, abra `http://localhost:3000`. O projeto usa `AUTH_MODE=local` por padrão: o cadastro e o login são feitos obrigatoriamente por e-mail, as senhas são armazenadas com hash scrypt e as sessões usam um cookie `HttpOnly` cujo token é salvo no banco apenas como hash. Antes de iniciar após uma atualização, execute `npm run db:deploy`. Em produção, defina um `AUTH_JWT_SECRET` aleatório com pelo menos 32 bytes e configure `CORS_ORIGINS` com origens explícitas.
-
-### Login com Google e marca do ClipForge
-
-O botão **Continuar com Google** já usa o OAuth próprio da aplicação. Para ativá-lo, crie um cliente OAuth 2.0 do tipo **Aplicativo da Web** no Google Cloud Console e preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env`.
-
-- adicione a origem JavaScript `https://seu-dominio.com`;
-- adicione a URI de redirecionamento `https://api.seu-dominio.com/v1/auth/google/callback` (localmente, `http://localhost:3333/v1/auth/google/callback`);
-- em **Google Auth Platform → Branding**, use o nome **ClipForge AI** e envie a logo publicada em `https://seu-dominio.com/clipsforge-logo.png`;
-- informe as URLs públicas da página inicial, política de privacidade e termos de uso.
-
-É essa configuração de Branding do Google que faz a logo e o nome do ClipForge aparecerem na tela de consentimento do Google. A tela inicial de login do próprio produto já mostra a marca ClipForge AI.
-
-### Metadados do YouTube
-
-Para validar links e obter título, thumbnail e duração pela API oficial, habilite a **YouTube Data API v3** no Google Cloud, crie uma chave de API com a API restrita a esse serviço e configure `YOUTUBE_API_KEY` somente no serviço da API. Não use o prefixo `NEXT_PUBLIC_`: a chave nunca deve ser enviada ao navegador.
-
-Essa integração usa `videos.list` apenas para metadados e disponibilidade. A API oficial não fornece o arquivo do vídeo nem elimina bloqueios aplicados ao download pela plataforma de origem.
-
-Para o pipeline real, preencha `OLLAMA_API_KEY` e instale as dependências de `apps/worker/requirements.txt`. O MinIO local usa o console em `http://localhost:9001` e as credenciais do `.env.example`. O modelo faster-whisper é baixado na primeira transcrição e mantido no cache local.
-
-## Qualidade
+Comandos de qualidade:
 
 ```bash
+npm run lint
 npm run typecheck
 npm test
 npm run build
 ```
 
-Os testes unitários cobrem créditos por duração/trecho, geração ASS, timestamps, parsing do ffprobe, transcrição e validação/retry da Ollama. Os testes transacionais de créditos exigem PostgreSQL e rodam com `RUN_CREDIT_INTEGRATION_TESTS=1 npm run test -w @clipforge/database`.
+## Onde explorar o código
 
-## Documentação
-
-- [Arquitetura e banco](docs/architecture.md)
-- [Endpoints da API](docs/api.md)
-- [Pipeline, FFmpeg e legendas](docs/pipeline.md)
-- [Prompt editorial de momentos virais](docs/prompt-viral.md)
+- [Pipeline do worker](apps/worker/src/pipeline.ts) — coordenação das etapas de processamento.
+- [API e rotas](apps/api/src/routes) — autenticação, projetos, uploads, jobs, clipes e billing.
+- [Renderização e legendas](packages/video/src) — FFmpeg, enquadramento e geração de ASS.
+- [Schema do banco](packages/database/prisma/schema.prisma) — entidades, relações e índices.
+- [Documentação da arquitetura](docs/architecture.md)
+- [Documentação da API](docs/api.md)
+- [Detalhes do pipeline de vídeo](docs/pipeline.md)
 - [Deploy e operação](docs/deployment.md)
-- [Planos, créditos e Stripe](docs/credits-and-billing.md)
+- [Créditos e billing](docs/credits-and-billing.md)
 
-## Limites conscientes do MVP
+## Escopo atual
 
-O acompanhamento de rosto usa detecção frontal e não identifica quem está falando; cenas complexas podem precisar de ajuste manual. Templates elaborados e publicação direta em redes sociais ficam para versões posteriores. Links de plataformas dependem do suporte e dos termos de uso do `yt-dlp`; uma instalação pública deve informar o usuário sobre direitos autorais e limitar abuso. Veja [medição de desempenho e limitações do rastreamento](docs/performance.md).
+O projeto cobre o fluxo de ingestão, processamento e exportação, mas ainda depende de serviços externos configurados pelo operador. O acesso a modelos de IA, e-mail, storage e cobrança pode gerar custos próprios. Downloads de plataformas também dependem das regras e da disponibilidade de cada fonte.
