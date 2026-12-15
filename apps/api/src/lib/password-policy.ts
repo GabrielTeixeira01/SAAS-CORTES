@@ -17,7 +17,7 @@ export function passwordRequirements(password: string) {
 }
 
 export const newPasswordSchema = z
-  .string({ required_error: "A senha é obrigatória." })
+  .string({ error: "A senha é obrigatória." })
   .min(
     PASSWORD_MIN_LENGTH,
     `A senha deve ter pelo menos ${PASSWORD_MIN_LENGTH} caracteres.`,
@@ -38,6 +38,6 @@ export const newPasswordSchema = z
 // Login and the current-password check must continue accepting older passwords.
 // The stronger policy is applied only whenever a password is created or replaced.
 export const existingPasswordSchema = z
-  .string({ required_error: "A senha é obrigatória." })
+  .string({ error: "A senha é obrigatória." })
   .min(1, "A senha é obrigatória.")
   .max(PASSWORD_MAX_LENGTH, "A senha informada é muito longa.");

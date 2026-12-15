@@ -46,7 +46,7 @@ import { sendTransactionalEmail } from "../lib/transactional-email.js";
 import { sendWelcomeEmailOnce } from "../lib/welcome-email.js";
 
 const usernameSchema = z
-  .string({ required_error: "O nome de usuário é obrigatório." })
+  .string({ error: "O nome de usuário é obrigatório." })
   .trim()
   .min(3, "O nome de usuário deve ter pelo menos 3 caracteres.")
   .max(40, "O nome de usuário deve ter no máximo 40 caracteres.")
@@ -56,7 +56,7 @@ const usernameSchema = z
   );
 
 const emailSchema = z
-  .string({ required_error: "O e-mail é obrigatório." })
+  .string({ error: "O e-mail é obrigatório." })
   .trim()
   .min(1, "O e-mail é obrigatório.")
   .email("Informe um endereço de e-mail válido.")
